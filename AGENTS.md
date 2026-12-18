@@ -15,22 +15,67 @@ A `pysensaphone` checkout sitting next to this repo (default `../pysensaphone`) 
 - [x] **Improve Packaging**: Created `pyproject.toml` and removed the legacy `setup.py`/`MANIFEST.in`.
 - [x] **Security**: Cleaned up the library.
 - [ ] **API Error Handling**: Raise `SensaphoneAPIError` / `SensaphoneAuthError` instead of returning `False` or `None` from API helpers.
+- [x] **History helper fixed for pandas >= 2**: `sensaphone_history.py` no longer uses `DataFrame.append` or chained assignment; `get_history()` returns merged rows again, raises `SensaphoneAPIError` for unknown devices/zones, returns an empty typed frame when the API has no records, and casts `device_id` to `int` so `json.dumps` accepts it.
+- [x] **`parse_tank_level` sign fix**: the old regex stripped the minus sign, so a dropped 4-20mA loop reading `-10.360 Ft` became `+10.360` and looked like a plausible low tank. The sign is preserved now, which is what makes the `level <= 0` guard in `88k_tank` effective. Real occurrences: the 88kTank reported `-10.360` right after the 2026-12-17 modem reconnect, and its companion zone `88k level 1` sits at `-10.300`.
 
 ### melodywoods_water
 - [x] **Lambda Layers**: Moved the library into a shared Layer to avoid bundling `.tar.gz` in every folder.
 - [~] **Configuration**: Timers and tank thresholds come from SSM; device and zone names still live in the handlers. `DRY_RUN` and `SENSAPHONE_USERNAME` are environment variables.
 - [x] **Shared Utilities**: Centralized timezone handling and scheduling logic.
+- [x] **Inbound email channels**: Both SES and WorkMail invoke the handler; `email/app.py` logs `channel=` and `messageId=` on every invocation and reports them in the final result line.
 - [x] **Spring pump**: Timer control remains available (`spring_*`), but it is not scheduled and email/power alerts intentionally do not trigger it.
 
 ### Infrastructure Migration
 - [ ] **Amazon WorkMail Deprecation**: Amazon WorkMail is being discontinued on March 31, 2027.
     - [x] Implement the SES inbound path alongside WorkMail.
     - [x] Grant the email role `workmailmessageflow:GetRawMessageContent` for the legacy path.
-    - [ ] Complete the SES cutover and remove the WorkMail invoke permission.
+    - [x] Log the inbound channel and message id (`channel=ses|workmail`), so duplicate deliveries are visible.
+    - [x] Add `scripts/verify_ses_path.py` + `make verify-ses` to push synthetic alerts through the SES path. It pauses `SUPPLY_INVOKE` on the email function for the run and restores it afterwards, so no pump is touched and no `DRY_RUN` deploy is needed.
+    - [ ] Delete the `WorkmailAction` receipt rule (out-of-band, reversible) and confirm real alerts still arrive.
+    - [ ] Remove the WorkMail invoke permission (`PermissionToCallLambdaAbove`) from `template.yaml`.
+    - [ ] Retire the WorkMail organization/mailbox after confirming nobody reads alerts there.
+
+### Inbound Email Findings (verified 2026-12-16)
+The SES receipt rule set `INBOUND_MAIL` is active and holds **two enabled rules that both fire on the same mail**:
+1. `DirectToLambdaRule` (`controls@melodywoodscontrols.awsapps.com`) → S3 save **and** a direct Lambda invoke.
+2. `m-e013d6e5...` (whole domain) → `WorkmailAction`, and WorkMail then invokes the Lambda.
+
+Consequences:
+- Every Sensaphone alert is processed **twice**, one second apart. There is no dedupe anywhere, so a real alarm invokes `supply` twice with identical payloads.
+- The pre-2026-11-24 handler could not parse SES events (`KeyError: 'bucketName'`), which masked the duplication: only WorkMail worked. The current deploy parses both.
+- **No actionable alarm has ever been exercised in production** (180 days of logs: zero Treatment Plant chlorine or power alarms). The only successful SES invocation is a `Device Offline` for `88kTank` (no action required).
+- The receipt rules are **not in `template.yaml`**, so the cutover is an out-of-band rule-set edit, not a deploy.
+
+Testing is the chosen substitute for a dead-man alarm: `make verify-ses` exercises chlorine-low, power-off, and power-restored through the real SES path.
+
+### Dry Run Semantics
+`DRY_RUN=true` means **no Sensaphone writes at all**, including safety paths.
+`88k_tank`'s power-out shutoff used to write unconditionally; it now logs
+`DRY RUN: Would have shut off ...` and returns 503 with `[DRY RUN]` in the
+message. `tests/unit/test_tank_logic.py` covers both the live and dry-run
+branches. Reads (login, `system_status`) and the SSM session cache write still
+happen in dry run.
 
 ### Alert Behavior Decisions
 - **Well #3 chlorine**: not used. The handler intentionally ignores Well #3 chlorine alarms; `tests/unit/test_email_logic.py` asserts that no supply call is made.
 - **Zero/negative chlorine**: ignored on purpose. A Treatment Plant reading of `0` or below is treated as a wiring fault or power-loss artifact, not a low-chlorine alarm.
+- **No low-level override**: do not add "turn the 5hp pump on whenever the level looks low". It was removed once already (`a25009f`, 2021) and must not come back. A falling level is not evidence that water is needed: during a burst pipe or a planned isolation between the TP and the 88k, the level drops while the pump must stay off. Pumping is therefore only ever driven by the scheduled night window (21:00-07:59) plus the operator, never by a low-level trigger.
+- **Faults are handed to a human**: offline sentinel, invalid level, no AC, or no power all stop the pump and leave the site for manual operation. There is no latch -- the guards are re-evaluated per run -- so the schedule resumes on its own once readings look sane again.
+
+### Offline Sentinel Guards (added 2026-12-18 after a real incident)
+An offline Sensaphone sentinel keeps returning its **last known** values: `is_online` flips to `false`, but `power_value` stays `"On"`, and the tank level and `A/C Pwr` voltage freeze.
+
+**Incident**: 2026-12-14 21:05 UTC the `88kTank` went offline at 22.886 Ft with `power_value="On"` (its DSL/fiber modem needed a reboot; the site had power the whole time). The 9 PM job fired three nights running (`12-15`, `12-16`, `12-17` 05:00 UTC), each turning the 5 hp pump ON against frozen data. `88k Meter` advanced 391,824 → 394,861 Gal (3,037 Gal) and the tank came back online at 23.709 Ft — above the 23.3 Ft high limit. The "power off → shut off" rule never fired because `power_value` never said `"Off"`.
+
+**Backfilled history** (the sentinel logs locally and uploads on reconnect) shows the cloud's cached level was not just stale but *wrong by 1.1 Ft*: while the API reported 22.886 Ft flat, the real level rose to **24.03 Ft** — at or above the top of the sensor range — and stayed there for two days. `A/C Pwr` in the history stayed 117–122 V throughout, confirming the site itself was fine. Conclusion: from the cloud payload alone a comms-only outage is **indistinguishable** from a dead site, so the only safe policy is "offline → do not run the pump".
+
+**Rules now enforced**:
+- `88k_tank`: TP offline → refuse to actuate (503). 88kTank offline → never command ON, and stop the pump if it is running (503). A level reading `<= 0` is treated the same way and is, by decision, a **sensor fault rather than an empty tank**: the automation stops and a person inspects and runs the site manually. A live `A/C Pwr` below 90 V counts as no power, even when `power_value` says `"On"`.
+- `88k_tank`: the 9 PM ON branch requires `0 < level < shutoff_level`; it used to fire unconditionally. A tank already at the high limit is skipped with `9PM ON skipped`.
+- `88k_tank`: the night fill window is 21:00-07:59 and is evaluated on hourly runs too, so a blocked 9 PM attempt recovers the same night. It stays gated below `shutoff_noon_level` (22.8), which prevents an hourly on/off cycle after a high-limit shutoff.
+- `supply`: an offline device is never turned ON; turning it OFF is still allowed.
+
+Note the guards key off `is_online`, not `power_value`, because the API cannot be trusted to clear `power_value` when a sentinel drops off the network.
 
 ## Deployment Details
 - **Makefile**: repo root (`make build`, `make deploy`, `make test`)
