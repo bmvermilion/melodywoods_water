@@ -15,6 +15,14 @@ Autonomous management of the main 88k storage tank.
   - Shuts off above **22.8 ft** between noon and 9:00 PM (peak-hour savings).
   - Turns on below **22.8 ft** at 7:59 AM or earlier (morning boost).
 - **Monitoring**: Hourly check at 5 minutes past the hour.
+- **Offline safety**: If the Treatment Plant or 88kTank sentinel is offline the
+  handler refuses to actuate; a running pump is commanded off when the tank is
+  offline or its level reading is not a positive depth. A live `A/C Pwr` below
+  90 V counts as a power loss.
+- **Level check before starting**: the 9 PM ON only fires when the (live) level
+  is below the high limit. An offline sentinel reports its last known level
+  forever, so the cloud payload cannot distinguish "modem rebooted" from "site
+  is dead" -- both look like frozen values with `power_value: "On"`.
 - **Thresholds**: Read from SSM (`shutoff_level_88k`, `shutoff_noon_level_88k`)
   with the values above as fallbacks.
 
@@ -41,6 +49,10 @@ Reacts to Sensaphone alarm emails.
 - **Trigger**: The function is invoked by an SES receipt rule or a WorkMail
   organization. Neither trigger is created by this template; see
   [External setup](#external-setup).
+- **Both channels are live at once**, so every alert is currently handled
+  twice (once per channel). The handler logs `channel=ses|workmail` along with
+  the Sensaphone `messageId` on every invocation; see
+  [Verifying the email path](#verifying-the-email-path).
 
 ## Technical Architecture
 
@@ -65,8 +77,41 @@ Run these from the repo root:
 - `make test`: Unit tests plus integration smoke tests (integration self-skips
   without Docker/SAM).
 - `make test-unit`: Fast unit tests only.
+- `make verify-ses`: Deliver the fixtures in `events/email_ses_*.eml` through
+  the real SES path (S3 upload + SES-shaped invoke), with `SUPPLY_INVOKE=false`
+  temporarily set on the email function so no pump is touched.
 - `make logs-supply`: Tail live logs for the supply function.
 - `make clean`: Remove build artifacts and `__pycache__` directories.
+
+## Verifying the email path
+
+The SES branch reads the raw message from the email bucket under the SES
+message id, so it can be exercised without SES or the receipt rules, and
+without a dry-run deploy of the scheduled handlers:
+
+```bash
+make verify-ses
+```
+
+Each run uploads an `events/email_ses_*.eml` fixture under a throwaway key,
+invokes the `email` function synchronously with an SES-shaped event, asserts the
+handler took the expected action (`off`, `off`, `on` for chlorine-low,
+power-off, power-restored), then deletes the object. The channel and message id
+appear in `make logs-email` as `channel=ses messageId=...`.
+
+No pump is touched: the email function's `SUPPLY_INVOKE` variable is set to
+`false` for the duration and restored afterwards. With forwarding paused, the
+handler still parses and decides, but logs the payload it would send and
+returns `requested: on|off` instead of invoking `supply`. Set `SUPPLY_INVOKE`
+to `false` by hand to pause alert forwarding during maintenance; the handler
+logs a warning on every invocation while it is paused.
+
+The script refuses to run if the deployed function has no `SUPPLY_INVOKE`
+variable, because then forwarding cannot be paused safely.
+
+This is the gate for retiring WorkMail: no Treatment Plant chlorine or power
+alarm has ever reached the handler in production, so these fixtures are the
+only end-to-end evidence that the actionable branches work.
 
 ## Safety: Dry Run Mode
 
