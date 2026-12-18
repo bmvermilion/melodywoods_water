@@ -86,17 +86,19 @@ def lambda_handler(event, context):
         return water_logic.format_lambda_result(503, "88k Pump Control", msg, None, devices, event)
 
     # Without a live sentinel the level is whatever it last reported. A level
-    # that is offline, or not a positive depth (0.0 is what a dead 4-20mA loop
-    # reads), must never start the 5hp pump.
+    # that is offline, or not a positive depth, must never start the 5hp pump.
+    # A reading of 0 or below is a sensor fault (a dead 4-20mA loop), not an
+    # empty tank: the site is left for someone to inspect and run manually.
     blocked = None
     if not tank_device['is_online']:
         blocked = (f'88kTank offline: level unknown (last {level_88k} Ft, '
                    f'last power {tank_power})')
     elif level_88k <= 0:
-        blocked = f'88kTank level reading invalid ({level_zone["value"]!r})'
+        blocked = (f'88kTank level reading invalid ({level_zone["value"]!r}): '
+                   f'assumed sensor fault')
 
     if blocked:
-        msg = f'{blocked}. Refusing to run the 5hp pump.'
+        msg = f'{blocked}. Refusing to run the 5hp pump; inspect and operate manually.'
         logger.critical(msg)
         if str(pump_zone['value']).lower() == 'on':
             data = set_pump_output(creds, device_id, zone_id, 0, 'no trustworthy level')

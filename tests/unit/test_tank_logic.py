@@ -164,6 +164,8 @@ class TestOfflineSentinelGuards(unittest.TestCase):
         mock_set.assert_not_called()
         self.assertEqual(result['statusCode'], 503)
         self.assertIn('level reading invalid', result['body']['msg'])
+        self.assertIn('assumed sensor fault', result['body']['msg'])
+        self.assertIn('operate manually', result['body']['msg'])
 
     def test_9pm_on_skipped_when_already_at_high_limit(self):
         with patch.object(tank_app.water_logic, 'get_pacific_time') as mock_time:

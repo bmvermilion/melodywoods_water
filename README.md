@@ -18,7 +18,9 @@ Autonomous management of the main 88k storage tank.
 - **Offline safety**: If the Treatment Plant or 88kTank sentinel is offline the
   handler refuses to actuate; a running pump is commanded off when the tank is
   offline or its level reading is not a positive depth. A live `A/C Pwr` below
-  90 V counts as a power loss.
+  90 V counts as a power loss. A level of `0` or below is treated as a **sensor
+  fault, not an empty tank** -- the automation stops and the site needs to be
+  inspected and run manually.
 - **Level check before starting**: the 9 PM ON only fires when the (live) level
   is below the high limit. An offline sentinel reports its last known level
   forever, so the cloud payload cannot distinguish "modem rebooted" from "site

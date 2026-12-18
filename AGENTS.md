@@ -68,7 +68,7 @@ An offline Sensaphone sentinel keeps returning its **last known** values: `is_on
 **Backfilled history** (the sentinel logs locally and uploads on reconnect) shows the cloud's cached level was not just stale but *wrong by 1.1 Ft*: while the API reported 22.886 Ft flat, the real level rose to **24.03 Ft** — at or above the top of the sensor range — and stayed there for two days. `A/C Pwr` in the history stayed 117–122 V throughout, confirming the site itself was fine. Conclusion: from the cloud payload alone a comms-only outage is **indistinguishable** from a dead site, so the only safe policy is "offline → do not run the pump".
 
 **Rules now enforced**:
-- `88k_tank`: TP offline → refuse to actuate (503). 88kTank offline → never command ON, and stop the pump if it is running (503). A level reading `<= 0` (dead 4-20mA loop) is treated the same way. A live `A/C Pwr` below 90 V counts as no power, even when `power_value` says `"On"`.
+- `88k_tank`: TP offline → refuse to actuate (503). 88kTank offline → never command ON, and stop the pump if it is running (503). A level reading `<= 0` is treated the same way and is, by decision, a **sensor fault rather than an empty tank**: the automation stops and a person inspects and runs the site manually. A live `A/C Pwr` below 90 V counts as no power, even when `power_value` says `"On"`.
 - `88k_tank`: the 9 PM ON branch requires `0 < level < shutoff_level`; it used to fire unconditionally. A tank already at the high limit is skipped with `9PM ON skipped`.
 - `supply`: an offline device is never turned ON; turning it OFF is still allowed.
 
