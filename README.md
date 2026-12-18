@@ -57,13 +57,10 @@ Reacts to Sensaphone alarm emails.
   reading of `0` or below is treated as a wiring/power artifact and ignored.
 - **Power Protection**: Power loss at the Treatment Plant or Well #3 shuts off
   Well #3. Power restoration resumes it, subject to the Well #3 daily window.
-- **Trigger**: The function is invoked by an SES receipt rule or a WorkMail
-  organization. Neither trigger is created by this template; see
-  [External setup](#external-setup).
-- **Both channels are live at once**, so every alert is currently handled
-  twice (once per channel). The handler logs `channel=ses|workmail` along with
-  the Sensaphone `messageId` on every invocation; see
-  [Verifying the email path](#verifying-the-email-path).
+- **Trigger**: The function is invoked by an SES receipt rule. The trigger is
+  not created by this template; see [External setup](#external-setup). The
+  handler logs `channel=ses` and the Sensaphone `messageId` on every invocation;
+  see [Verifying the email path](#verifying-the-email-path).
 
 ## Technical Architecture
 
@@ -73,8 +70,7 @@ Reacts to Sensaphone alarm emails.
   Python; `make build` strips local `cpython-3.x` extensions so a 3.12 build
   never ships to the 3.11 runtime.
 - **Infrastructure**: AWS SAM (Serverless Application Model)
-- **Triggers**: EventBridge Schedules (cron) and inbound email (SES, with
-  WorkMail retained until its 2027 shutdown).
+- **Triggers**: EventBridge Schedules (cron) and inbound email via SES.
 
 ## Development & Operations
 
@@ -122,18 +118,32 @@ No pump is touched: the email function's `SUPPLY_INVOKE` variable is set to
 during that window**, so a real Sensaphone alarm arriving in the few seconds of a
 run is parsed and logged but not actioned -- run it when alarms are unlikely. Any
 `make deploy` resets `SUPPLY_INVOKE` to `true` from the template, so a paused
-deployment does not survive the next deploy. With forwarding paused, the
-handler still parses and decides, but logs the payload it would send and
-returns `requested: on|off` instead of invoking `supply`. Set `SUPPLY_INVOKE`
-to `false` by hand to pause alert forwarding during maintenance; the handler
-logs a warning on every invocation while it is paused.
+deployment does not survive the next deploy. Set `SUPPLY_INVOKE` to `false` by
+hand to pause alert forwarding during maintenance; the handler logs a warning
+and reports the forward as a non-success (`forwarded: false`) while paused.
 
-The script refuses to run if the deployed function has no `SUPPLY_INVOKE`
-variable, because then forwarding cannot be paused safely.
+## Retiring WorkMail
 
-This is the gate for retiring WorkMail: no Treatment Plant chlorine or power
-alarm has ever reached the handler in production, so these fixtures are the
-only end-to-end evidence that the actionable branches work.
+Sensaphone alerts arrive through SES only. WorkMail was retired because it
+invoked the handler a second time for every alert: harmless for non-actionable
+alerts, and reduced to a no-op by the "already set" check for real ones, but it
+doubled the reads and hid which channel was actually carrying traffic.
+
+The cutover is ordered, and the first step is **not** in this repo:
+
+1. Disable the SES receipt rule whose action is `WorkmailAction`. This is
+   reversible and takes effect immediately; `DirectToLambdaRule` keeps
+   delivering.
+2. Confirm `channel=workmail` stops appearing in `make logs-email` while
+   `channel=ses` continues.
+3. Deploy this template, which drops the WorkMail invoke permission and the
+   `workmailmessageflow:GetRawMessageContent` policy.
+4. Optionally delete the WorkMail organization once nothing writes to the
+   mailbox.
+
+Doing step 3 before step 1 gives WorkMail invocations `AccessDenied` errors
+instead of a clean removal. The handler keeps its WorkMail branch so the change
+can be reverted by restoring the permission and the receipt rule.
 
 ## Safety: Dry Run Mode
 
@@ -161,9 +171,11 @@ The template assumes these already exist in the AWS account:
   `layers/pysensaphone/python/pysensaphone/encrypted_controls.pem`. It is not
   committed; `make sync-layer` copies it from the library checkout. `make
   build` and `make deploy` fail if it is missing.
-- **Email trigger**: an SES receipt rule (or WorkMail organization). The SES
-  path expects the raw message saved to
-  `melody-woods-water-emails-<account-id>` with the SES message ID as the
-  object key.
+- **Email trigger**: the SES receipt rule set must hold one rule with both an
+  S3 action (bucket `melody-woods-water-emails-<account-id>`) and a Lambda
+  action targeting this function. The handler reads the raw message back from
+  that bucket using the SES message ID as the object key, so the S3 action must
+  come first and the bucket policy must allow `ses.amazonaws.com` to write.
+  WorkMail is no longer used; see [Retiring WorkMail](#retiring-workmail).
 - **Login name**: `SENSAPHONE_USERNAME` is set in `template.yaml`; update it
   there if the Sensaphone account address changes.
