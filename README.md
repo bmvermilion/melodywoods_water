@@ -88,6 +88,10 @@ Run these from the repo root:
 - `make verify-ses`: Deliver the fixtures in `events/email_ses_*.eml` through
   the real SES path (S3 upload + SES-shaped invoke), with `SUPPLY_INVOKE=false`
   temporarily set on the email function so no pump is touched.
+- `make verify-deploy`: Prove the deployed stack matches this checkout -- the
+  `BUILD_STAMP` git revision on every function, the newest layer version, and
+  the `DRY_RUN` / `SUPPLY_INVOKE` flags. `make deploy` records the stamp (with a
+  `-dirty` suffix if the tree was not clean).
 - `make logs-supply`: Tail live logs for the supply function.
 - `make clean`: Remove build artifacts and `__pycache__` directories.
 

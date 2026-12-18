@@ -16,7 +16,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install boto3 requests python-dateutil
+        run: pip install boto3 requests python-dateutil cfn-lint==1.58.0
 
       - name: Lint and run unit tests
         run: make lint test-unit PYTHON=python

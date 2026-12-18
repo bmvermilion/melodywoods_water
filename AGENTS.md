@@ -48,6 +48,15 @@ Consequences:
 
 Testing is the chosen substitute for a dead-man alarm: `make verify-ses` exercises chlorine-low, power-off, and power-restored through the real SES path.
 
+### Monitoring & Alerting (follow-up feature session)
+- [ ] Alert on failures of the automation itself, not just on handled alarms:
+      handler exceptions, unreadable/parse failures, refused actuations (offline
+      sentinel, invalid level, no AC, no power), missing SSM parameters, and the
+      absence of expected email invocations. Candidate: an SNS topic fed by
+      CloudWatch metric filters over the Lambda log groups plus `Errors` alarms.
+      Open questions: where the alerts go, who owns them, and how to avoid alert
+      fatigue from the hourly refused-actuation lines during a long outage.
+
 ### Dry Run Semantics
 `DRY_RUN=true` means **no Sensaphone writes at all**, including safety paths.
 `88k_tank`'s power-out shutoff used to write unconditionally; it now logs
@@ -81,6 +90,11 @@ Note the guards key off `is_online`, not `power_value`, because the API cannot b
 - **Makefile**: repo root (`make build`, `make deploy`, `make test`)
 - **Vendored layer**: `layers/pysensaphone/python`; update with `make sync-layer`
 - **Dry run**: `make deploy DRY_RUN=true`
+- **Provenance**: `make deploy` passes `BUILD_STAMP` (git short SHA, `-dirty`
+  when the tree is not clean) into the template, which sets it as an environment
+  variable on every function. `make verify-deploy` compares it, the layer
+  version, and `DRY_RUN` / `SUPPLY_INVOKE` against the deployed stack, so a stale
+  `.aws-sam/build` or a deploy from the wrong branch is caught immediately.
 - **SAM Stack**: `melody-woods-water`
 - **Region**: `us-east-1`
 - **Profile**: `melody`
