@@ -59,6 +59,8 @@ happen in dry run.
 ### Alert Behavior Decisions
 - **Well #3 chlorine**: not used. The handler intentionally ignores Well #3 chlorine alarms; `tests/unit/test_email_logic.py` asserts that no supply call is made.
 - **Zero/negative chlorine**: ignored on purpose. A Treatment Plant reading of `0` or below is treated as a wiring fault or power-loss artifact, not a low-chlorine alarm.
+- **No low-level override**: do not add "turn the 5hp pump on whenever the level looks low". It was removed once already (`a25009f`, 2021) and must not come back. A falling level is not evidence that water is needed: during a burst pipe or a planned isolation between the TP and the 88k, the level drops while the pump must stay off. Pumping is therefore only ever driven by the scheduled night window (21:00-07:59) plus the operator, never by a low-level trigger.
+- **Faults are handed to a human**: offline sentinel, invalid level, no AC, or no power all stop the pump and leave the site for manual operation. There is no latch -- the guards are re-evaluated per run -- so the schedule resumes on its own once readings look sane again.
 
 ### Offline Sentinel Guards (added 2026-12-18 after a real incident)
 An offline Sensaphone sentinel keeps returning its **last known** values: `is_online` flips to `false`, but `power_value` stays `"On"`, and the tank level and `A/C Pwr` voltage freeze.

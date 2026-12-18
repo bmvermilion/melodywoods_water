@@ -17,6 +17,9 @@ Autonomous management of the main 88k storage tank.
     hourly run checks the same window, so a blocked 9 PM attempt (offline
     sentinel, invalid level) still recovers that night instead of waiting for
     the next one.
+  - There is deliberately **no low-level override**. A falling level does not
+    mean water is needed: during a burst pipe or an isolation between the TP and
+    the 88k the level drops while the pump must stay off.
 - **Monitoring**: Hourly check at 5 minutes past the hour.
 - **Offline safety**: If the Treatment Plant or 88kTank sentinel is offline the
   handler refuses to actuate; a running pump is commanded off when the tank is
