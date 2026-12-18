@@ -215,9 +215,11 @@ class TestSupplyForwardingGate(unittest.TestCase):
         self.assertEqual(len(actions), 1)
         self.assertEqual(actions[0]['requested'], 'off')
         self.assertTrue(actions[0]['dry_run'])
+        self.assertFalse(actions[0]['forwarded'])
+        self.assertFalse(actions[0]['success'])
 
         output = '\n'.join(logs.output)
-        self.assertIn('would forward to supply', output)
+        self.assertIn('NOT forwarding to supply', output)
         self.assertIn('alerts will be parsed but not forwarded', output)
 
 

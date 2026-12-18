@@ -76,8 +76,11 @@ def supply_forwarding_enabled():
 def invoke_supply_lambda(payload):
     """Triggers the supply lambda asynchronously."""
     if not supply_forwarding_enabled():
-        logger.info("SUPPLY_INVOKE is false; would forward to supply: %s", json.dumps(payload))
-        return {'success': True, 'dry_run': True,
+        # Not a success: the alert is being parsed and decided on, but nothing
+        # is sent. A real alarm arriving while forwarding is paused is dropped.
+        logger.warning("SUPPLY_INVOKE is false; NOT forwarding to supply: %s",
+                       json.dumps(payload))
+        return {'success': False, 'forwarded': False, 'dry_run': True,
                 'pump': payload['pump_name'], 'requested': payload.get('pump')}
 
     lambda_client = boto3.client('lambda')

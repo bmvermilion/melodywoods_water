@@ -108,7 +108,11 @@ power-off, power-restored), then deletes the object. The channel and message id
 appear in `make logs-email` as `channel=ses messageId=...`.
 
 No pump is touched: the email function's `SUPPLY_INVOKE` variable is set to
-`false` for the duration and restored afterwards. With forwarding paused, the
+`false` for the duration and restored afterwards. **Forwarding is genuinely off
+during that window**, so a real Sensaphone alarm arriving in the few seconds of a
+run is parsed and logged but not actioned -- run it when alarms are unlikely. Any
+`make deploy` resets `SUPPLY_INVOKE` to `true` from the template, so a paused
+deployment does not survive the next deploy. With forwarding paused, the
 handler still parses and decides, but logs the payload it would send and
 returns `requested: on|off` instead of invoking `supply`. Set `SUPPLY_INVOKE`
 to `false` by hand to pause alert forwarding during maintenance; the handler
