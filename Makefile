@@ -1,6 +1,6 @@
 # Makefile for Melody Woods Water Automation
 
-.PHONY: build deploy test test-unit test-integration lint check-layer strip-local-binaries sync-layer dry-run verify-ses logs-supply logs-tank logs-email clean
+.PHONY: build deploy test test-unit test-integration lint check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy logs-supply logs-tank logs-email clean
 
 # Default AWS Profile and Stack Name
 PROFILE ?= melody
@@ -21,6 +21,11 @@ SKIP_INTEGRATION ?= 0
 
 # Set DRY_RUN=true to deploy with Sensaphone writes disabled.
 DRY_RUN ?= false
+
+# Recorded in BUILD_STAMP so 'make verify-deploy' can prove what is running.
+# The -dirty suffix means the deployed code is not exactly any commit.
+BUILD_STAMP ?= $(shell git rev-parse --short HEAD 2>/dev/null)$(shell \
+	test -z "$$(git status --porcelain 2>/dev/null)" || echo -dirty)
 
 # Fail fast on syntax errors before anything reaches AWS.
 lint:
@@ -61,8 +66,9 @@ build: lint check-layer strip-local-binaries
 # Build first: 'sam deploy' ships whatever is in .aws-sam/build, so a stale
 # build directory would silently deploy old handler code and an old template.
 deploy: build test
-	@echo "Deploying to AWS using profile: $(PROFILE)..."
-	$(SAM) deploy --profile $(PROFILE) --parameter-overrides DryRun=$(DRY_RUN)
+	@echo "Deploying to AWS using profile: $(PROFILE) (stamp $(BUILD_STAMP))..."
+	$(SAM) deploy --profile $(PROFILE) --parameter-overrides \
+		DryRun=$(DRY_RUN) BuildStamp=$(BUILD_STAMP)
 
 test: lint test-unit test-integration
 
@@ -96,6 +102,13 @@ verify-ses:
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_chlorine_low.eml --expect off --profile $(PROFILE) && \
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_off.eml --expect off --profile $(PROFILE) && \
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_restored.eml --expect on --profile $(PROFILE)
+
+# Proves the deployed functions match this checkout: BUILD_STAMP, layer version,
+# and the DRY_RUN / SUPPLY_INVOKE flags. Catches a stale .aws-sam build, a
+# deploy from the wrong branch, or a hand-run 'sam deploy'.
+verify-deploy:
+	@echo "Checking the deployed stack against this checkout..."
+	$(PYTHON) scripts/verify_deploy.py --profile $(PROFILE) --expect-dry-run $(DRY_RUN)
 
 logs-supply:
 	$(SAM) logs -n supply --stack-name $(STACK_NAME) --profile $(PROFILE) --tail

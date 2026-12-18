@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Assert the deployed stack is the code this checkout would build.
+
+Unit tests cannot see this: a stale ``.aws-sam/build`` or a deploy from the
+wrong branch still yields a healthy-looking stack, just running old code. The
+template records the git short SHA in ``BUILD_STAMP`` on every function, so this
+compares that, the layer version, and the operational flags against the local
+tree.
+
+Exits non-zero and prints each mismatch.
+
+Usage:
+    .venv/bin/python scripts/verify_deploy.py --profile melody
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+
+import boto3
+
+FUNCTIONS = ("email", "supply", "tank88k")
+LAYER_NAME = "pysensaphone-lib"
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--profile", default=os.environ.get("AWS_PROFILE", "melody"))
+    parser.add_argument("--region", default=os.environ.get("AWS_REGION", "us-east-1"))
+    parser.add_argument("--stack", default="melody-woods-water")
+    parser.add_argument("--expect-dry-run", choices=["true", "false"], default="false",
+                        help="expected DRY_RUN value on the functions")
+    return parser.parse_args(argv)
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True,
+                          check=False, cwd=os.path.dirname(os.path.dirname(__file__)))
+
+
+def local_stamp():
+    """Short SHA, plus -dirty when the tree has uncommitted changes."""
+    sha = git("rev-parse", "--short", "HEAD").stdout.strip()
+    if not sha:
+        return None, "not a git checkout"
+    dirty = bool(git("status", "--porcelain").stdout.strip())
+    return sha + ("-dirty" if dirty else ""), None
+
+
+def physical_names(cfn, stack):
+    resources = cfn.describe_stack_resources(StackName=stack)["StackResources"]
+    names = {r["LogicalResourceId"]: r["PhysicalResourceId"] for r in resources}
+    missing = [f for f in FUNCTIONS if f not in names]
+    if missing:
+        raise SystemExit(f"Stack {stack} has no resources for {missing}")
+    return names
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    session = boto3.Session(profile_name=args.profile, region_name=args.region)
+    cfn = session.client("cloudformation")
+    lam = session.client("lambda")
+
+    expected_stamp, problem = local_stamp()
+    if problem:
+        raise SystemExit(f"Cannot determine the local revision: {problem}")
+
+    names = physical_names(cfn, args.stack)
+    versions = lam.list_layer_versions(LayerName=LAYER_NAME).get("LayerVersions", [])
+    if not versions:
+        raise SystemExit(f"No layer versions found for {LAYER_NAME}")
+    newest_layer = max(v["Version"] for v in versions)
+
+    failures = []
+    print(f"expected BUILD_STAMP: {expected_stamp}   newest layer version: {newest_layer}\n")
+    print(f"{'function':10} {'stamp':18} {'layer':6} {'DRY_RUN':8} {'SUPPLY_INVOKE':14} last modified")
+    for logical in FUNCTIONS:
+        cfg = lam.get_function_configuration(FunctionName=names[logical])
+        env = cfg.get("Environment", {}).get("Variables", {})
+        layer_arn = (cfg.get("Layers") or [{}])[0].get("Arn", "")
+        layer_version = int(layer_arn.rsplit(":", 1)[-1]) if layer_arn.count(":") else None
+        stamp = env.get("BUILD_STAMP", "<missing>")
+
+        print(f"{logical:10} {stamp:18} {str(layer_version):6} "
+              f"{env.get('DRY_RUN', '-'):8} {env.get('SUPPLY_INVOKE', '-'):14} "
+              f"{cfg['LastModified']}")
+
+        if stamp != expected_stamp:
+            failures.append(f"{logical}: BUILD_STAMP={stamp!r}, expected {expected_stamp!r}"
+                            " (stale build, wrong branch, or deployed by hand)")
+        if layer_version != newest_layer:
+            failures.append(f"{logical}: layer version {layer_version}, newest is {newest_layer}")
+        if env.get("DRY_RUN") != args.expect_dry_run:
+            failures.append(f"{logical}: DRY_RUN={env.get('DRY_RUN')!r}, "
+                            f"expected {args.expect_dry_run!r}")
+
+    email_env = lam.get_function_configuration(
+        FunctionName=names["email"])["Environment"]["Variables"]
+    if email_env.get("SUPPLY_INVOKE", "").lower() != "true":
+        failures.append(f"email: SUPPLY_INVOKE={email_env.get('SUPPLY_INVOKE')!r}, "
+                        "expected 'true' (alert forwarding is paused)")
+
+    sys.stdout.flush()
+    if failures:
+        print("\nFAIL: the deployed stack does not match this checkout:", file=sys.stderr)
+        for failure in failures:
+            print(f"  - {failure}", file=sys.stderr)
+        return 1
+
+    print("\nPASS: deployed stack matches this checkout")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

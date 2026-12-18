@@ -90,6 +90,11 @@ Note the guards key off `is_online`, not `power_value`, because the API cannot b
 - **Makefile**: repo root (`make build`, `make deploy`, `make test`)
 - **Vendored layer**: `layers/pysensaphone/python`; update with `make sync-layer`
 - **Dry run**: `make deploy DRY_RUN=true`
+- **Provenance**: `make deploy` passes `BUILD_STAMP` (git short SHA, `-dirty`
+  when the tree is not clean) into the template, which sets it as an environment
+  variable on every function. `make verify-deploy` compares it, the layer
+  version, and `DRY_RUN` / `SUPPLY_INVOKE` against the deployed stack, so a stale
+  `.aws-sam/build` or a deploy from the wrong branch is caught immediately.
 - **SAM Stack**: `melody-woods-water`
 - **Region**: `us-east-1`
 - **Profile**: `melody`
