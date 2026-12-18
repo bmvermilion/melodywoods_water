@@ -58,7 +58,9 @@ build: lint check-layer strip-local-binaries
 	@echo "Building with SAM (using container)..."
 	$(SAM) build --use-container
 
-deploy: check-layer strip-local-binaries test
+# Build first: 'sam deploy' ships whatever is in .aws-sam/build, so a stale
+# build directory would silently deploy old handler code and an old template.
+deploy: build test
 	@echo "Deploying to AWS using profile: $(PROFILE)..."
 	$(SAM) deploy --profile $(PROFILE) --parameter-overrides DryRun=$(DRY_RUN)
 
