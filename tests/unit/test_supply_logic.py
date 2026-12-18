@@ -248,5 +248,52 @@ class TestDailyWindow(unittest.TestCase):
         self.assertFalse(supply_app.water_logic.is_within_daily_window("nope", "10:00", self._at(12, 0)))
 
 
+class TestStaleDeviceGuards(unittest.TestCase):
+    """An offline sentinel keeps reporting power_value="On"; never trust it."""
+
+    def _run(self, requested, current='off', online=False):
+        event = {
+            'sentinel_name': 'Well#3',
+            'pump_name': '#3 Well Pump',
+            'pump': requested,
+            'reason': {'type': 'email_alarm'},
+        }
+        with patch('app.water_logic.get_ssm_param', return_value='00:00'), \
+             patch('app.water_logic.is_within_daily_window', return_value=True), \
+             patch('app.sensaphone_auth.check_valid_session'), \
+             patch('app.get_sensaphone.system_status') as mock_status, \
+             patch('app.set_sensaphone.change_device_output') as mock_set:
+            mock_status.return_value = [{
+                'name': 'Well#3',
+                'device_id': 100,
+                'is_online': online,
+                'power_value': 'On',
+                'zone': [{'name': '#3 Well Pump', 'zone_id': 1, 'value': current}],
+            }]
+            mock_set.return_value = {'result': {'success': True}}
+            result = supply_app.lambda_handler(event, None)
+        return result, mock_set
+
+    def test_offline_device_is_not_turned_on(self):
+        result, mock_set = self._run('on', current='off', online=False)
+
+        mock_set.assert_not_called()
+        self.assertEqual(result['statusCode'], 409)
+        self.assertIn('offline', result['body']['msg'])
+
+    def test_offline_device_is_still_turned_off(self):
+        """Turning off is the safe direction and must not be blocked."""
+        result, mock_set = self._run('off', current='on', online=False)
+
+        mock_set.assert_called_once_with(unittest.mock.ANY, 100, 1, 0)
+        self.assertEqual(result['statusCode'], 200)
+
+    def test_online_device_turns_on(self):
+        result, mock_set = self._run('on', current='off', online=True)
+
+        mock_set.assert_called_once_with(unittest.mock.ANY, 100, 1, 1)
+        self.assertEqual(result['statusCode'], 200)
+
+
 if __name__ == '__main__':
     unittest.main()
