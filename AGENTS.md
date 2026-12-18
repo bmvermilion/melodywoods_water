@@ -48,6 +48,15 @@ Consequences:
 
 Testing is the chosen substitute for a dead-man alarm: `make verify-ses` exercises chlorine-low, power-off, and power-restored through the real SES path.
 
+### Monitoring & Alerting (follow-up feature session)
+- [ ] Alert on failures of the automation itself, not just on handled alarms:
+      handler exceptions, unreadable/parse failures, refused actuations (offline
+      sentinel, invalid level, no AC, no power), missing SSM parameters, and the
+      absence of expected email invocations. Candidate: an SNS topic fed by
+      CloudWatch metric filters over the Lambda log groups plus `Errors` alarms.
+      Open questions: where the alerts go, who owns them, and how to avoid alert
+      fatigue from the hourly refused-actuation lines during a long outage.
+
 ### Dry Run Semantics
 `DRY_RUN=true` means **no Sensaphone writes at all**, including safety paths.
 `88k_tank`'s power-out shutoff used to write unconditionally; it now logs

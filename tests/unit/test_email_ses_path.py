@@ -184,6 +184,37 @@ class TestSesInboundPath(unittest.TestCase):
         self.assertIn(f'channel=ses messageId={MESSAGE_ID}', output)
 
 
+class TestUnreadableBody(unittest.TestCase):
+    """A body we cannot decode must fail closed, not be parsed with mojibake."""
+
+    def test_non_utf8_body_returns_400(self):
+        raw = (
+            b"From: Sensaphone <alerts@sensaphone.net>\r\n"
+            b"Content-Type: text/plain; charset=iso-8859-1\r\n"
+            b"Content-Transfer-Encoding: 8bit\r\n\r\n"
+            b"From:\r\n88kTank\r\nThe power is \xff OFF\r\n"
+        )
+        fake = FakeAws(raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn'}), \
+             self.assertLogs(level='INFO') as logs:
+            result = email_app.lambda_handler(ses_event(), None)
+
+        self.assertEqual(result['statusCode'], 400)
+        self.assertEqual(fake.supply_payloads(), [])
+        self.assertIn('not valid UTF-8', '\n'.join(logs.output))
+
+    def test_empty_body_returns_400(self):
+        raw = b"From: Sensaphone <alerts@sensaphone.net>\r\nContent-Type: text/plain\r\n\r\n"
+        fake = FakeAws(raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn'}):
+            result = email_app.lambda_handler(ses_event(), None)
+
+        self.assertEqual(result['statusCode'], 400)
+        self.assertEqual(fake.supply_payloads(), [])
+
+
 class TestSupplyForwardingGate(unittest.TestCase):
     """SUPPLY_INVOKE=false must parse alerts without calling supply."""
 

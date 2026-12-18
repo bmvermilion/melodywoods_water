@@ -10,6 +10,7 @@ STACK_NAME ?= melody-woods-water
 VENV ?= $(firstword $(wildcard .venv ../.venv))
 PYTHON ?= $(if $(VENV),$(VENV)/bin/python3,python3)
 SAM ?= $(if $(VENV),$(VENV)/bin/sam,sam)
+CFN_LINT ?= $(if $(VENV),$(VENV)/bin/cfn-lint,cfn-lint)
 
 # Sibling checkout of the library used by sync-layer. When absent (CI or a
 # standalone clone) the vendored layer is used as-is.
@@ -25,6 +26,8 @@ DRY_RUN ?= false
 lint:
 	@echo "Byte-compiling Lambda handlers and the vendored layer..."
 	$(PYTHON) -m compileall -q supply 88k_tank email scripts layers/pysensaphone/python/pysensaphone
+	@echo "Linting the SAM template..."
+	$(CFN_LINT) template.yaml
 
 # The layer needs the encrypted credential blob at runtime. It is not committed,
 # so fail loudly instead of deploying a layer that cannot decrypt credentials.

@@ -1,5 +1,4 @@
 from pysensaphone import sensaphone_auth, get_sensaphone, set_sensaphone, water_logic
-import json
 import logging
 
 # quiet boto3 message

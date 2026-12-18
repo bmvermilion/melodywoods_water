@@ -61,7 +61,18 @@ def get_email_body(event):
     else:
         body = parsed_msg.get_payload(decode=True)
 
-    return body.decode('UTF-8')
+    if not body:
+        logger.warning("Email has no text/plain body (messageId=%s)", message_id)
+        return None
+
+    try:
+        return body.decode('UTF-8')
+    except UnicodeDecodeError:
+        # Sensaphone alerts are ASCII. Anything else is not a message we can
+        # read, so fail closed with a 400 rather than parsing replacement
+        # characters into a decision.
+        logger.warning("Email body is not valid UTF-8 (messageId=%s)", message_id)
+        return None
 
 def supply_forwarding_enabled():
     """Whether parsed alerts should be forwarded to the supply function.
