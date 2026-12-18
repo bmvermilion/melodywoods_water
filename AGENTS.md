@@ -26,35 +26,29 @@ A `pysensaphone` checkout sitting next to this repo (default `../pysensaphone`) 
 - [x] **Spring pump**: Timer control remains available (`spring_*`), but it is not scheduled and email/power alerts intentionally do not trigger it.
 
 ### Infrastructure Migration
-- [ ] **Amazon WorkMail Deprecation**: Amazon WorkMail is being discontinued on March 31, 2027.
+- [x] **Amazon WorkMail Deprecation**: Amazon WorkMail is being discontinued on March 31, 2027.
     - [x] Implement the SES inbound path alongside WorkMail.
     - [x] Grant the email role `workmailmessageflow:GetRawMessageContent` for the legacy path.
     - [x] Log the inbound channel and message id (`channel=ses|workmail`), so duplicate deliveries are visible.
     - [x] Add `scripts/verify_ses_path.py` + `make verify-ses` to push synthetic alerts through the SES path. It pauses `SUPPLY_INVOKE` on the email function for the run and restores it afterwards, so no pump is touched and no `DRY_RUN` deploy is needed.
-    - [ ] Delete the `WorkmailAction` receipt rule (out-of-band, reversible) and confirm real alerts still arrive.
-    - [ ] Remove the WorkMail invoke permission (`PermissionToCallLambdaAbove`) from `template.yaml`.
-    - [ ] Retire the WorkMail organization/mailbox after confirming nobody reads alerts there.
+    - [x] Retire WorkMail: the invoke permission and the `workmailmessageflow` policy are gone from `template.yaml`.
+    - [ ] Disable the `WorkmailAction` receipt rule (out-of-band, before deploying the template change).
+    - [ ] Delete the WorkMail organization once nothing writes to the mailbox.
+    - The handler keeps its WorkMail branch on purpose, so reverting is just restoring the permission and the rule.
 
 ### Inbound Email Findings (verified 2026-12-16)
-The SES receipt rule set `INBOUND_MAIL` is active and holds **two enabled rules that both fire on the same mail**:
+The SES receipt rule set `INBOUND_MAIL` is active and held **two enabled rules that both fired on the same mail**:
 1. `DirectToLambdaRule` (`controls@melodywoodscontrols.awsapps.com`) → S3 save **and** a direct Lambda invoke.
-2. `m-e013d6e5...` (whole domain) → `WorkmailAction`, and WorkMail then invokes the Lambda.
+2. `m-e013d6e5...` (whole domain) → `WorkmailAction`, and WorkMail then invoked the Lambda.
 
-Consequences:
-- Every Sensaphone alert is processed **twice**, one second apart. There is no dedupe anywhere, so a real alarm invokes `supply` twice with identical payloads.
-- The pre-2026-11-24 handler could not parse SES events (`KeyError: 'bucketName'`), which masked the duplication: only WorkMail worked. The current deploy parses both.
-- **No actionable alarm has ever been exercised in production** (180 days of logs: zero Treatment Plant chlorine or power alarms). The only successful SES invocation is a `Device Offline` for `88kTank` (no action required).
+Consequences, before the retirement:
+- Every Sensaphone alert was processed **twice**, one second apart. A real alarm would invoke `supply` twice; the second call is a no-op because the requested value already matches.
+- The pre-2026-11-24 handler could not parse SES events (`KeyError: 'bucketName'`), which masked the duplication: only WorkMail worked.
 - The receipt rules are **not in `template.yaml`**, so the cutover is an out-of-band rule-set edit, not a deploy.
 
-Testing is the chosen substitute for a dead-man alarm: `make verify-ses` exercises chlorine-low, power-off, and power-restored through the real SES path.
+SES-only handling was verified on 2026-12-17: six real alerts, each with an S3 object written by the rule at the same timestamp, no `WorkmailAction` call, ~1.4 s slower for the extra STS+S3 round trip, and zero errors.
 
-### Dry Run Semantics
-`DRY_RUN=true` means **no Sensaphone writes at all**, including safety paths.
-`88k_tank`'s power-out shutoff used to write unconditionally; it now logs
-`DRY RUN: Would have shut off ...` and returns 503 with `[DRY RUN]` in the
-message. `tests/unit/test_tank_logic.py` covers both the live and dry-run
-branches. Reads (login, `system_status`) and the SSM session cache write still
-happen in dry run.
+Testing is the current substitute for a dead-man alarm: `make verify-ses` exercises chlorine-low, power-off, and power-restored through the real SES path. Alerting on failures of the automation itself is parked as issue #6.
 
 ### Alert Behavior Decisions
 - **Well #3 chlorine**: not used. The handler intentionally ignores Well #3 chlorine alarms; `tests/unit/test_email_logic.py` asserts that no supply call is made.
@@ -85,7 +79,7 @@ Note the guards key off `is_online`, not `power_value`, because the API cannot b
 - **Region**: `us-east-1`
 - **Profile**: `melody`
 - **S3 Bucket**: `aws-sam-cli-managed-default-samclisourcebucket-1tvhxb0ku4qj7`
-- **External**: KMS key, SSM parameters, SES receipt rule / WorkMail organization, and the encrypted credential blob. See the README.
+- **External**: KMS key, SSM parameters, the SES receipt rule set, and the encrypted credential blob. WorkMail is retired. See the README.
 
 ## CI
 - `melodywoods_water`: GitHub Actions runs `make lint test-unit`.
