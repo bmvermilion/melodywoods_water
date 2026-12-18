@@ -1,0 +1,225 @@
+"""Exercises the SES inbound path end to end with faked AWS clients.
+
+The SES branch differs from WorkMail in two ways worth covering: the raw
+message is fetched from S3 under the SES message id, and the bucket name is
+derived from the caller identity rather than the event. These tests assert
+both, plus the channel logging that makes duplicate delivery visible.
+"""
+
+import io
+import json
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+sys.path.insert(0, os.path.join(PROJECT_ROOT, 'email'))
+LAYER_DIR = os.path.join(PROJECT_ROOT, 'layers', 'pysensaphone', 'python')
+if os.path.isdir(LAYER_DIR):
+    sys.path.insert(0, LAYER_DIR)
+
+import app as email_app
+
+ACCOUNT = '123456789012'
+BUCKET = f'melody-woods-water-emails-{ACCOUNT}'
+MESSAGE_ID = 'a1b2c3d4e5f6'
+
+
+def load_fixture(name):
+    with open(os.path.join(PROJECT_ROOT, 'events', name), 'rb') as handle:
+        return handle.read()
+
+
+def ses_event(message_id=MESSAGE_ID, subject='Alert'):
+    return {
+        'Records': [
+            {
+                'eventSource': 'aws:ses',
+                'eventVersion': '1.0',
+                'ses': {
+                    'mail': {
+                        'messageId': message_id,
+                        'source': 'alerts@sensaphone.net',
+                        'destination': ['controls@melodywoodscontrols.awsapps.com'],
+                        'headers': [{'name': 'Subject', 'value': subject}],
+                    },
+                    'receipt': {'action': {'type': 'Lambda', 'invocationType': 'Event'}},
+                },
+            }
+        ]
+    }
+
+
+class FakeS3:
+    def __init__(self, raw_message):
+        self.raw_message = raw_message
+        self.gets = []
+
+    def get_object(self, Bucket, Key):
+        self.gets.append((Bucket, Key))
+        return {'Body': io.BytesIO(self.raw_message)}
+
+
+class FakeSts:
+    def get_caller_identity(self):
+        return {'Account': ACCOUNT}
+
+
+class FakeLambda:
+    def __init__(self):
+        self.invokes = []
+
+    def invoke(self, **kwargs):
+        self.invokes.append(kwargs)
+        return {'StatusCode': 202}
+
+
+class FakeAws:
+    """Stands in for ``app.boto3.client``."""
+
+    def __init__(self, raw_message):
+        self.s3 = FakeS3(raw_message)
+        self.sts = FakeSts()
+        self.lambda_client = FakeLambda()
+
+    def __call__(self, service, **_kwargs):
+        if service == 's3':
+            return self.s3
+        if service == 'sts':
+            return self.sts
+        if service == 'lambda':
+            return self.lambda_client
+        raise AssertionError(f'unexpected boto3 client: {service}')
+
+    def supply_payloads(self):
+        return [json.loads(call['Payload']) for call in self.lambda_client.invokes]
+
+
+class TestSesInboundPath(unittest.TestCase):
+
+    def call_handler(self, raw_message, event):
+        fake = FakeAws(raw_message)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn'}):
+            result = email_app.lambda_handler(event, None)
+        return result, fake
+
+    def test_describe_event_identifies_channel(self):
+        self.assertEqual(
+            email_app.describe_event(ses_event()), ('ses', MESSAGE_ID))
+        self.assertEqual(
+            email_app.describe_event({'messageId': 'wm-1'}), ('workmail', 'wm-1'))
+        self.assertEqual(email_app.describe_event({}), ('unknown', None))
+
+    def test_ses_reads_message_by_id_from_derived_bucket(self):
+        raw = load_fixture('email_ses_power_off.eml')
+        _result, fake = self.call_handler(raw, ses_event())
+
+        self.assertEqual(fake.s3.gets, [(BUCKET, MESSAGE_ID)])
+
+    def test_ses_chlorine_low_turns_off_well3(self):
+        raw = load_fixture('email_ses_chlorine_low.eml')
+        result, fake = self.call_handler(raw, ses_event())
+
+        self.assertEqual(result['statusCode'], 200)
+        payloads = fake.supply_payloads()
+        self.assertEqual(len(payloads), 1)
+        self.assertEqual(payloads[0]['sentinel_name'], 'Well#3')
+        self.assertEqual(payloads[0]['pump'], 'off')
+        self.assertEqual(payloads[0]['reason']['type'], 'email_alarm')
+
+    def test_ses_power_restored_turns_on_well3(self):
+        raw = load_fixture('email_ses_power_restored.eml')
+        _result, fake = self.call_handler(raw, ses_event())
+
+        payloads = fake.supply_payloads()
+        self.assertEqual(len(payloads), 1)
+        self.assertEqual(payloads[0]['pump'], 'on')
+
+    def test_ses_non_actionable_alert_skips_supply(self):
+        raw = (
+            b"From: Sensaphone <alerts@sensaphone.net>\r\n"
+            b"Content-Type: text/plain; charset=us-ascii\r\n\r\n"
+            b"From:\r\n88kTank\r\nPeacock Xmas Tree Farm\r\n\r\n"
+            b"Sensaphone device is offline.\r\n"
+        )
+        result, fake = self.call_handler(raw, ses_event())
+
+        self.assertEqual(result['statusCode'], 200)
+        self.assertEqual(fake.supply_payloads(), [])
+        self.assertIn('No action required.', result['body'])
+
+    def test_ses_failure_to_read_object_is_not_swallowed(self):
+        """A missing S3 object must surface as an invoke error, not a silent 200.
+
+        SES does not retry a Lambda action, so this behaviour is why the
+        dead-letter/monitoring gap matters; it is asserted to keep it explicit.
+        """
+        from botocore.exceptions import ClientError
+
+        fake = FakeAws(b'')
+
+        def missing_object(**_kwargs):
+            raise ClientError(
+                {'Error': {'Code': 'NoSuchKey', 'Message': 'missing'}}, 'GetObject')
+
+        fake.s3.get_object = missing_object
+
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn'}):
+            with self.assertRaises(ClientError):
+                email_app.lambda_handler(ses_event(), None)
+
+    def test_channel_and_message_id_are_logged(self):
+        raw = load_fixture('email_ses_power_off.eml')
+        fake = FakeAws(raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn'}), \
+             self.assertLogs(level='INFO') as logs:
+            email_app.lambda_handler(ses_event(), None)
+
+        output = '\n'.join(logs.output)
+        self.assertIn('Inbound email via SES', output)
+        self.assertIn(f'channel=ses messageId={MESSAGE_ID}', output)
+
+
+class TestSupplyForwardingGate(unittest.TestCase):
+    """SUPPLY_INVOKE=false must parse alerts without calling supply."""
+
+    def setUp(self):
+        self.raw = load_fixture('email_ses_power_off.eml')
+
+    def test_forwarding_defaults_to_enabled(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(email_app.supply_forwarding_enabled())
+
+    def test_forwarding_disabled_by_env(self):
+        with patch.dict(os.environ, {'SUPPLY_INVOKE': 'false'}):
+            self.assertFalse(email_app.supply_forwarding_enabled())
+
+    def test_paused_forwarding_skips_lambda_invoke(self):
+        fake = FakeAws(self.raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn',
+                                    'SUPPLY_INVOKE': 'false'}), \
+             self.assertLogs(level='INFO') as logs:
+            result = email_app.lambda_handler(ses_event(), None)
+
+        self.assertEqual(result['statusCode'], 200)
+        # FakeAws raises AssertionError on any unexpected client request, so an
+        # empty call list also proves boto3.client('lambda') was never reached.
+        self.assertEqual(fake.lambda_client.invokes, [])
+
+        actions = json.loads(result['body'])
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0]['requested'], 'off')
+        self.assertTrue(actions[0]['dry_run'])
+
+        output = '\n'.join(logs.output)
+        self.assertIn('would forward to supply', output)
+        self.assertIn('alerts will be parsed but not forwarded', output)
+
+
+if __name__ == '__main__':
+    unittest.main()

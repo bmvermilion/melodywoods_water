@@ -1,6 +1,6 @@
 # Makefile for Melody Woods Water Automation
 
-.PHONY: build deploy test test-unit test-integration lint check-layer strip-local-binaries sync-layer dry-run logs-supply logs-tank logs-email clean
+.PHONY: build deploy test test-unit test-integration lint check-layer strip-local-binaries sync-layer dry-run verify-ses logs-supply logs-tank logs-email clean
 
 # Default AWS Profile and Stack Name
 PROFILE ?= melody
@@ -24,7 +24,7 @@ DRY_RUN ?= false
 # Fail fast on syntax errors before anything reaches AWS.
 lint:
 	@echo "Byte-compiling Lambda handlers and the vendored layer..."
-	$(PYTHON) -m compileall -q supply 88k_tank email layers/pysensaphone/python/pysensaphone
+	$(PYTHON) -m compileall -q supply 88k_tank email scripts layers/pysensaphone/python/pysensaphone
 
 # The layer needs the encrypted credential blob at runtime. It is not committed,
 # so fail loudly instead of deploying a layer that cannot decrypt credentials.
@@ -66,6 +66,7 @@ test-unit:
 	$(PYTHON) tests/unit/test_supply_logic.py && \
 	$(PYTHON) tests/unit/test_tank_logic.py && \
 	$(PYTHON) tests/unit/test_email_logic.py && \
+	$(PYTHON) tests/unit/test_email_ses_path.py && \
 	$(PYTHON) tests/unit/test_auth_logic.py
 
 # Needs docker + sam + AWS creds; self-skips when unavailable.
@@ -80,6 +81,16 @@ test-integration:
 dry-run:
 	@echo "Invoking Supply Lambda in DRY RUN mode..."
 	$(SAM) local invoke supply -e events/supply_well3_test_event.json --parameter-overrides "ParameterKey=DryRun,ParameterValue=true"
+
+# Delivers synthetic Sensaphone alerts through the real SES code path (S3 upload
+# + SES-shaped invoke). Pauses forwarding (SUPPLY_INVOKE=false) on the email
+# function for the duration, so no pump is touched and no dry-run deploy of the
+# scheduled handlers is needed.
+verify-ses:
+	@echo "Verifying the SES inbound path (pauses alert forwarding)..."
+	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_chlorine_low.eml --expect off --profile $(PROFILE) && \
+	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_off.eml --expect off --profile $(PROFILE) && \
+	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_restored.eml --expect on --profile $(PROFILE)
 
 logs-supply:
 	$(SAM) logs -n supply --stack-name $(STACK_NAME) --profile $(PROFILE) --tail

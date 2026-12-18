@@ -123,6 +123,9 @@ Resources:
       Environment:
         Variables:
           SUPPLY_LAMBDA_NAME: !Ref supply
+          # Set to 'false' to parse alerts without forwarding them to supply.
+          # scripts/verify_ses_path.py toggles this during a verification run.
+          SUPPLY_INVOKE: "true"
       Policies:
         - LambdaInvokePolicy:
             FunctionName: !Ref supply

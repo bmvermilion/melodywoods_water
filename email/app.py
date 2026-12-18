@@ -13,23 +13,43 @@ logging.getLogger("botocore").setLevel(logging.WARNING)
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
+def describe_event(event):
+    """Identifies the inbound channel and Sensaphone message id.
+
+    SES writes the raw message to S3 under the SES message id and then invokes
+    this function; WorkMail invokes it with its own message id. Both channels
+    are active, so the channel is logged to keep duplicate deliveries visible.
+    """
+    records = event.get('Records') or []
+    if records and records[0].get('eventSource') == 'aws:ses':
+        return 'ses', records[0].get('ses', {}).get('mail', {}).get('messageId')
+    if 'messageId' in event:
+        return 'workmail', event['messageId']
+    return 'unknown', None
+
+
 def get_email_body(event):
     """Detects event type (SES or WorkMail) and extracts email body."""
-    if 'Records' in event and event['Records'][0].get('eventSource') == 'aws:ses':
-        ses_record = event['Records'][0]['ses']
-        message_id = ses_record['mail']['messageId']
+    channel, message_id = describe_event(event)
+
+    if channel == 'ses':
         bucket = f"melody-woods-water-emails-{boto3.client('sts').get_caller_identity()['Account']}"
-        
+        logger.info("Inbound email via SES (messageId=%s, bucket=%s)", message_id, bucket)
+
         s3 = boto3.client('s3')
         response = s3.get_object(Bucket=bucket, Key=message_id)
         raw_content = response['Body'].read()
         parsed_msg = email.message_from_bytes(raw_content)
 
-    elif 'messageId' in event:
+    elif channel == 'workmail':
+        logger.info("Inbound email via WorkMail (messageId=%s)", message_id)
+
         workmail = boto3.client('workmailmessageflow', region_name=os.environ["AWS_REGION"])
-        raw_msg = workmail.get_raw_message_content(messageId=event['messageId'])
+        raw_msg = workmail.get_raw_message_content(messageId=message_id)
         parsed_msg = email.message_from_bytes(raw_msg['messageContent'].read())
+
     else:
+        logger.warning("Unrecognised email event: no SES record and no messageId")
         return None
 
     body = b""
@@ -43,8 +63,23 @@ def get_email_body(event):
 
     return body.decode('UTF-8')
 
+def supply_forwarding_enabled():
+    """Whether parsed alerts should be forwarded to the supply function.
+
+    ``SUPPLY_INVOKE=false`` pauses forwarding without disabling the handler, so
+    alerts are still parsed and recorded. ``scripts/verify_ses_path.py`` uses it
+    to exercise this handler against a live stack without touching pumps.
+    """
+    return os.environ.get("SUPPLY_INVOKE", "true").lower() != "false"
+
+
 def invoke_supply_lambda(payload):
     """Triggers the supply lambda asynchronously."""
+    if not supply_forwarding_enabled():
+        logger.info("SUPPLY_INVOKE is false; would forward to supply: %s", json.dumps(payload))
+        return {'success': True, 'dry_run': True,
+                'pump': payload['pump_name'], 'requested': payload.get('pump')}
+
     lambda_client = boto3.client('lambda')
     supply_lambda = os.environ.get("SUPPLY_LAMBDA_NAME")
     
@@ -57,11 +92,18 @@ def invoke_supply_lambda(payload):
         Payload=json.dumps(payload))
 
     return {'success': True if invoke_response['StatusCode'] == 202 else False,
-            'HTTPStatusCode': invoke_response['StatusCode'], 'pump': payload['pump_name']}
+            'HTTPStatusCode': invoke_response['StatusCode'],
+            'pump': payload['pump_name'], 'requested': payload.get('pump')}
 
 def lambda_handler(event, context):
+    channel, message_id = describe_event(event)
+    if not supply_forwarding_enabled():
+        logger.warning("SUPPLY_INVOKE is false: alerts will be parsed but not forwarded "
+                       "(channel=%s messageId=%s)", channel, message_id)
+
     body_text = get_email_body(event)
     if not body_text:
+        logger.warning("Could not parse email body (channel=%s messageId=%s)", channel, message_id)
         return {'statusCode': 400, 'body': 'Could not parse email body'}
 
     parser = SensaphoneEmailParser(body_text)
@@ -97,6 +139,6 @@ def lambda_handler(event, context):
             well3_payload['pump'] = 'on'
             actions.append(invoke_supply_lambda(well3_payload))
 
-    result_msg = actions if actions else "Email parsed: No action required."
-    logger.info(result_msg)
+    result_msg = actions if actions else "No action required."
+    logger.info("channel=%s messageId=%s result=%s", channel, message_id, result_msg)
     return {'statusCode': 200, 'body': json.dumps(result_msg)}
