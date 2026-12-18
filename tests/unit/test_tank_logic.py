@@ -219,6 +219,46 @@ class TestOfflineSentinelGuards(unittest.TestCase):
         self.assertEqual(result['statusCode'], 200)
 
 
+class TestNightFillCatchUp(unittest.TestCase):
+    """A blocked 9 PM attempt must not leave the tank unfilled all night."""
+
+    def _hourly(self, hour, level, pump='off'):
+        with patch('app.water_logic.get_ssm_param') as mock_ssm, \
+             patch('app.sensaphone_auth.check_valid_session'), \
+             patch('app.get_sensaphone.system_status') as mock_status, \
+             patch('app.set_sensaphone.change_device_output') as mock_set, \
+             patch.object(tank_app.water_logic, 'DRY_RUN', False), \
+             patch.object(tank_app.water_logic, 'get_pacific_time') as mock_time:
+            mock_ssm.side_effect = lambda Name, default_value=None: '23.3' \
+                if Name == 'shutoff_level_88k' else '22.8'
+            mock_status.return_value = _status(level=f'{level} Ft', pump=pump)
+            mock_set.return_value = {'result': {'success': True}}
+            mock_time.return_value = datetime(2026, 12, 18, hour, 5,
+                                              tzinfo=dateutil.tz.gettz('US/Pacific'))
+            result = tank_app.lambda_handler({'pump': '', 'reason': 'Hourly'}, None)
+        return result, mock_set
+
+    def test_hour_after_missed_9pm_starts_the_pump(self):
+        result, mock_set = self._hourly(22, 22.5)
+
+        mock_set.assert_called_once_with(unittest.mock.ANY, 200, 10, 1)
+        self.assertIn('Night Fill', result['body']['msg'])
+        self.assertEqual(result['statusCode'], 200)
+
+    def test_early_morning_still_starts_the_pump(self):
+        _result, mock_set = self._hourly(6, 22.5)
+        mock_set.assert_called_once_with(unittest.mock.ANY, 200, 10, 1)
+
+    def test_high_level_is_not_restarted_so_no_cycle(self):
+        """23.0 is above the noon level: leave it alone, do not hourly cycle."""
+        _result, mock_set = self._hourly(22, 23.0)
+        mock_set.assert_not_called()
+
+    def test_daytime_does_not_start_a_fill(self):
+        _result, mock_set = self._hourly(10, 22.5)
+        mock_set.assert_not_called()
+
+
 class TestParseTankLevelInLayer(unittest.TestCase):
     """The tank handler gates on level <= 0, so the sign must survive parsing."""
 

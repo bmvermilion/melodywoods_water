@@ -13,7 +13,10 @@ Autonomous management of the main 88k storage tank.
 - **Level Optimization**:
   - Shuts off above **23.3 ft** (safety high).
   - Shuts off above **22.8 ft** between noon and 9:00 PM (peak-hour savings).
-  - Turns on below **22.8 ft** at 7:59 AM or earlier (morning boost).
+  - Turns on below **22.8 ft** during the night fill window (21:00-07:59). The
+    hourly run checks the same window, so a blocked 9 PM attempt (offline
+    sentinel, invalid level) still recovers that night instead of waiting for
+    the next one.
 - **Monitoring**: Hourly check at 5 minutes past the hour.
 - **Offline safety**: If the Treatment Plant or 88kTank sentinel is offline the
   handler refuses to actuate; a running pump is commanded off when the tank is

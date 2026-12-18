@@ -70,6 +70,7 @@ An offline Sensaphone sentinel keeps returning its **last known** values: `is_on
 **Rules now enforced**:
 - `88k_tank`: TP offline → refuse to actuate (503). 88kTank offline → never command ON, and stop the pump if it is running (503). A level reading `<= 0` is treated the same way and is, by decision, a **sensor fault rather than an empty tank**: the automation stops and a person inspects and runs the site manually. A live `A/C Pwr` below 90 V counts as no power, even when `power_value` says `"On"`.
 - `88k_tank`: the 9 PM ON branch requires `0 < level < shutoff_level`; it used to fire unconditionally. A tank already at the high limit is skipped with `9PM ON skipped`.
+- `88k_tank`: the night fill window is 21:00-07:59 and is evaluated on hourly runs too, so a blocked 9 PM attempt recovers the same night. It stays gated below `shutoff_noon_level` (22.8), which prevents an hourly on/off cycle after a high-limit shutoff.
 - `supply`: an offline device is never turned ON; turning it OFF is still allowed.
 
 Note the guards key off `is_online`, not `power_value`, because the API cannot be trusted to clear `power_value` when a sentinel drops off the network.

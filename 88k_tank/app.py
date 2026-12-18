@@ -132,9 +132,15 @@ def lambda_handler(event, context):
         elif level_88k > shutoff_noon_level and (12 <= current_time.hour < 21):
             pump_value = 0
             msg = f'88k Level at Noon High Limit {level_88k}'
-        elif level_88k < shutoff_noon_level and current_time.hour <= 7:
+        elif level_88k < shutoff_noon_level and (
+                current_time.hour >= 21 or current_time.hour <= 7):
+            # Night fill window, 21:00-07:59. Evaluating it on the hourly run as
+            # well as at 9 PM is the catch-up: the 9 PM schedule is a single
+            # attempt per night, so a blocked one (offline sentinel, bad level)
+            # would otherwise wait for the next night. Gated below the noon
+            # level so a high-limit shutoff cannot start an hourly on/off cycle.
             pump_value = 1
-            msg = f'88k Level Morning Low Optimization {level_88k}'
+            msg = f'88k Night Fill {level_88k} (below {shutoff_noon_level} Ft)'
 
     # Execution with Power Safety
     status_code = 200
