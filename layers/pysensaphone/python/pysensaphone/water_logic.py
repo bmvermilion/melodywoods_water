@@ -114,13 +114,20 @@ def is_within_daily_window(
     return now >= start or now <= end
 
 def parse_tank_level(value_str: str) -> float:
-    """Parses a tank level string like '22.555 Ft' into a float."""
+    """Parses a tank level string like '22.555 Ft' into a float.
+
+    Negative readings are preserved: a 4-20mA loop that drops out reports
+    values like '-10.360 Ft', and collapsing the sign to '+10.360' makes a
+    broken sensor look like a plausible low tank.
+    """
     if not value_str:
         return 0.0
-    # Strip 'Ft', ' Feet', etc.
-    clean_val = re.sub(r'[^\d.]', '', value_str)
+    match = re.search(r'-?\d+(?:\.\d+)?', str(value_str))
+    if not match:
+        logger.error(f"Could not parse tank level: {value_str}")
+        return 0.0
     try:
-        return float(clean_val)
+        return float(match.group(0))
     except ValueError:
         logger.error(f"Could not parse tank level: {value_str}")
         return 0.0
