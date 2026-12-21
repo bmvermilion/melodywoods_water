@@ -26,6 +26,11 @@ DRY_RUN ?= false
 # recorded with a -dirty suffix instead of being caught by check-git).
 ALLOW_DIRTY ?= 0
 
+# Address subscribed to the alert SNS topic. Required on the first deploy after
+# monitoring was added; afterwards CloudFormation keeps the existing value, so
+# it can be left unset. SNS sends one confirmation email that must be clicked.
+ALERT_EMAIL ?=
+
 # Recorded in BUILD_STAMP so 'make verify-deploy' can prove what is running.
 # The -dirty suffix means the deployed code is not exactly any commit.
 BUILD_STAMP ?= $(shell git rev-parse --short HEAD 2>/dev/null)$(shell \
@@ -85,7 +90,8 @@ build: lint check-layer strip-local-binaries
 deploy: check-git build test
 	@echo "Deploying to AWS using profile: $(PROFILE) (stamp $(BUILD_STAMP))..."
 	$(SAM) deploy --profile $(PROFILE) --parameter-overrides \
-		DryRun=$(DRY_RUN) BuildStamp=$(BUILD_STAMP)
+		DryRun=$(DRY_RUN) BuildStamp=$(BUILD_STAMP) \
+		$(if $(ALERT_EMAIL),AlertEmail=$(ALERT_EMAIL),)
 
 test: lint test-unit test-integration
 
