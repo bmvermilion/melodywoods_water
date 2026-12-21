@@ -1,6 +1,6 @@
 # Makefile for Melody Woods Water Automation
 
-.PHONY: build deploy test test-unit test-integration lint check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy logs-supply logs-tank logs-email clean
+.PHONY: build deploy test test-unit test-integration lint check-git check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy logs-supply logs-tank logs-email clean
 
 # Default AWS Profile and Stack Name
 PROFILE ?= melody
@@ -22,6 +22,10 @@ SKIP_INTEGRATION ?= 0
 # Set DRY_RUN=true to deploy with Sensaphone writes disabled.
 DRY_RUN ?= false
 
+# Set ALLOW_DIRTY=1 to deploy a tree that is not committed (the stamp is then
+# recorded with a -dirty suffix instead of being caught by check-git).
+ALLOW_DIRTY ?= 0
+
 # Recorded in BUILD_STAMP so 'make verify-deploy' can prove what is running.
 # The -dirty suffix means the deployed code is not exactly any commit.
 BUILD_STAMP ?= $(shell git rev-parse --short HEAD 2>/dev/null)$(shell \
@@ -33,6 +37,19 @@ lint:
 	$(PYTHON) -m compileall -q supply 88k_tank email scripts layers/pysensaphone/python/pysensaphone
 	@echo "Linting the SAM template..."
 	$(CFN_LINT) template.yaml
+
+# The build is taken from the working tree, so uncommitted changes would ship
+# without any commit recording what ran. Refuse unless explicitly overridden.
+check-git:
+	@if [ -n "$$(git status --porcelain)" ]; then \
+		if [ "$(ALLOW_DIRTY)" = "1" ]; then \
+			echo "WARNING: deploying a dirty tree (ALLOW_DIRTY=1), stamp $(BUILD_STAMP)"; \
+		else \
+			echo "ERROR: working tree is not clean; commit or stash first, or set ALLOW_DIRTY=1:"; \
+			git status --short; \
+			exit 1; \
+		fi; \
+	fi
 
 # The layer needs the encrypted credential blob at runtime. It is not committed,
 # so fail loudly instead of deploying a layer that cannot decrypt credentials.
@@ -65,7 +82,7 @@ build: lint check-layer strip-local-binaries
 
 # Build first: 'sam deploy' ships whatever is in .aws-sam/build, so a stale
 # build directory would silently deploy old handler code and an old template.
-deploy: build test
+deploy: check-git build test
 	@echo "Deploying to AWS using profile: $(PROFILE) (stamp $(BUILD_STAMP))..."
 	$(SAM) deploy --profile $(PROFILE) --parameter-overrides \
 		DryRun=$(DRY_RUN) BuildStamp=$(BUILD_STAMP)
