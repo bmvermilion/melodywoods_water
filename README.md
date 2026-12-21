@@ -138,11 +138,18 @@ until it is clicked the topic delivers nothing and every alarm is silent.
 | `schedule-failures` | EventBridge fails to invoke | the automation is not being triggered at all |
 | `supply-not-running` | < 2 runs in an hour | the 15-minute timer stopped |
 | `tank88k-not-running` | < 1 run in an hour | the hourly check and 9 PM fill stopped |
-| `pump-refused-to-run` | `Refusing to run` in the logs | the 88k declined to run the pump: offline or invalid level, someone should inspect |
-| `alert-email-unreadable` | parse/decode failure on an alert | an alarm email arrived and was dropped |
-| `alert-forwarding-paused` | `SUPPLY_INVOKE is false` | forwarding left paused after maintenance or a `verify-ses` run |
-| `ssm-parameter-missing` | `MISSING SSM PARAMETER` | a timer or threshold fell back to its hardcoded value |
-| `sensaphone-auth-failing` | `Auth Failure` in 5 min | login is broken: every API call will fail on the next run |
+| `pump-refused-to-run` | `RefusedActuation` metric | the 88k declined to run the pump: offline or invalid level, someone should inspect |
+| `alert-email-unreadable` | `BadEmail` metric | an alarm email arrived and was dropped |
+| `alert-forwarding-paused` | `ForwardingPaused` metric | forwarding left paused after maintenance or a `verify-ses` run |
+| `ssm-parameter-missing` | `MissingParameter` metric | a timer or threshold fell back to its hardcoded value |
+| `sensaphone-auth-failing` | `AuthFailure` metric, 5 min | login is broken: every API call will fail on the next run |
+
+The code-side signals (`RefusedActuation`, `BadEmail`, `ForwardingPaused`,
+`MissingParameter`, `AuthFailure`) are emitted by the code itself using the
+Embedded Metric Format (`pysensaphone/metrics.py`). There are no log filter
+patterns, so rewording a message cannot silently disable an alarm -- two of those
+messages live in the shared library, where a refactor would have broken the
+filters unnoticed.
 
 Deliberate omissions: nothing alerts on *system behaviour* — power loss,
 offline sentinels and level alarms are handled by the logic and already arrive

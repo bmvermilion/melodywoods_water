@@ -155,6 +155,12 @@ class TestOfflineSentinelGuards(unittest.TestCase):
         self.assertEqual(result['statusCode'], 503)
         self.assertIn('requested OFF', result['body']['msg'])
 
+    def test_refusal_emits_metric(self):
+        with patch.object(tank_app, 'emit_metric') as mock_metric:
+            self._run({'pump': '', 'reason': 'Hourly'},
+                      tank_online=False, level='22.0 Ft', pump='off')
+        mock_metric.assert_called_once_with('RefusedActuation')
+
     def test_zero_level_is_treated_as_invalid(self):
         """A dead 4-20mA loop reads 0.0; it must not look like an empty tank."""
         result, mock_set = self._run(

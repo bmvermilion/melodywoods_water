@@ -56,6 +56,7 @@ The `WorkmailAction` rule was **disabled on 2026-12-21**, leaving `DirectToLambd
 - [x] SNS topic `melody-woods-alerts` with an email subscription, defined in `template.yaml`. An unconfirmed subscription delivers nothing; `make verify-deploy` fails while it is pending.
 - [x] Alarms: handler errors, EventBridge `FailedInvocations`, heartbeat on `supply`/`tank88k` invocations, refused actuation, unreadable alert email, forwarding paused, missing SSM parameter, Sensaphone auth failure.
 - [ ] Daily canary: read `system_status`, assert expected devices, parse a sample alert and assert the action, publish a custom metric. This is the only check that catches parser drift or silently failing login, both of which return 200 "No action required".
+- [x] Code-side signals use the Embedded Metric Format (`pysensaphone/metrics.py`): `RefusedActuation`, `BadEmail`, `ForwardingPaused`, `MissingParameter`, `AuthFailure`. No `AWS::Logs::MetricFilter` resources remain, so a reworded message cannot disable an alarm.
 - [ ] Later: on-failure destination for the async `email -> supply` invoke, and log retention moved into the template.
 
 ### Dry Run Semantics

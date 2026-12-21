@@ -7,6 +7,7 @@ import os
 import json
 from typing import List, Dict, Any, Union, Optional
 from .exceptions import WaterLogicError
+from .metrics import emit_metric
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ def get_ssm_param(param_name: str, default_value: Optional[Union[str, float]] = 
         return parameter['Parameter']['Value']
     except Exception as e:
         if default_value is not None:
+            emit_metric('MissingParameter')
             logger.critical(f"!!! MISSING SSM PARAMETER: {param_name} !!! "
                             f"Using hardcoded fallback: {default_value}. "
                             f"Please restore this parameter in the AWS SSM Console. Error: {e}")

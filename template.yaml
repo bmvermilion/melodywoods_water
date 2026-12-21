@@ -371,19 +371,11 @@ Resources:
         - !Ref AlertTopic
 
   # ---------------------------------------------------------------------------
-  # Log signals: runs that returned 200 but declined to act, or could not parse.
+  # Signals emitted by the code itself via the Embedded Metric Format (see
+  # pysensaphone/metrics.py), so there are no log filter patterns to drift out
+  # of sync with the messages: runs that returned 200 but declined to act, or
+  # could not parse an alert.
   # ---------------------------------------------------------------------------
-  RefusedActuationFilter:
-    Type: AWS::Logs::MetricFilter
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${tank88k}"
-      FilterPattern: '?"Refusing to run" ?"assumed sensor fault"'
-      MetricTransformations:
-        - MetricNamespace: MelodyWoods
-          MetricName: RefusedActuation
-          MetricValue: "1"
-          DefaultValue: 0
-
   RefusedActuationAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -402,16 +394,6 @@ Resources:
       AlarmActions:
         - !Ref AlertTopic
 
-  BadEmailFilter:
-    Type: AWS::Logs::MetricFilter
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${email}"
-      FilterPattern: '?"Could not parse email body" ?"not valid UTF-8"'
-      MetricTransformations:
-        - MetricNamespace: MelodyWoods
-          MetricName: BadEmail
-          MetricValue: "1"
-          DefaultValue: 0
 
   BadEmailAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -431,16 +413,6 @@ Resources:
       AlarmActions:
         - !Ref AlertTopic
 
-  ForwardingPausedFilter:
-    Type: AWS::Logs::MetricFilter
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${email}"
-      FilterPattern: '"SUPPLY_INVOKE is false"'
-      MetricTransformations:
-        - MetricNamespace: MelodyWoods
-          MetricName: ForwardingPaused
-          MetricValue: "1"
-          DefaultValue: 0
 
   ForwardingPausedAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -460,27 +432,7 @@ Resources:
       AlarmActions:
         - !Ref AlertTopic
 
-  MissingParamFilterSupply:
-    Type: AWS::Logs::MetricFilter
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${supply}"
-      FilterPattern: '"MISSING SSM PARAMETER"'
-      MetricTransformations:
-        - MetricNamespace: MelodyWoods
-          MetricName: MissingParameter
-          MetricValue: "1"
-          DefaultValue: 0
 
-  MissingParamFilterTank:
-    Type: AWS::Logs::MetricFilter
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${tank88k}"
-      FilterPattern: '"MISSING SSM PARAMETER"'
-      MetricTransformations:
-        - MetricNamespace: MelodyWoods
-          MetricName: MissingParameter
-          MetricValue: "1"
-          DefaultValue: 0
 
   MissingParamAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -500,27 +452,7 @@ Resources:
       AlarmActions:
         - !Ref AlertTopic
 
-  AuthFailureFilterSupply:
-    Type: AWS::Logs::MetricFilter
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${supply}"
-      FilterPattern: '"Auth Failure"'
-      MetricTransformations:
-        - MetricNamespace: MelodyWoods
-          MetricName: AuthFailure
-          MetricValue: "1"
-          DefaultValue: 0
 
-  AuthFailureFilterTank:
-    Type: AWS::Logs::MetricFilter
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${tank88k}"
-      FilterPattern: '"Auth Failure"'
-      MetricTransformations:
-        - MetricNamespace: MelodyWoods
-          MetricName: AuthFailure
-          MetricValue: "1"
-          DefaultValue: 0
 
   AuthFailureAlarm:
     Type: AWS::CloudWatch::Alarm

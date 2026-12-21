@@ -1,4 +1,5 @@
 from pysensaphone import sensaphone_auth, get_sensaphone, set_sensaphone, water_logic
+from pysensaphone.metrics import emit_metric
 import logging
 
 # quiet boto3 message
@@ -92,6 +93,7 @@ def lambda_handler(event, context):
     if blocked:
         msg = f'{blocked}. Refusing to run the 5hp pump; inspect and operate manually.'
         logger.critical(msg)
+        emit_metric('RefusedActuation')
         if str(pump_zone['value']).lower() == 'on':
             data = set_pump_output(creds, device_id, zone_id, 0,
                                    'no trustworthy level', pump_zone['value'])

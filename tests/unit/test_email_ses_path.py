@@ -187,6 +187,16 @@ class TestSesInboundPath(unittest.TestCase):
 class TestUnreadableBody(unittest.TestCase):
     """A body we cannot decode must fail closed, not be parsed with mojibake."""
 
+    def test_non_utf8_body_emits_metric(self):
+        raw = (b"From: Sensaphone <alerts@sensaphone.net>\r\n"
+               b"Content-Type: text/plain; charset=iso-8859-1\r\n\r\n"
+               b"From:\r\n88kTank\r\n\xff\r\n")
+        fake = FakeAws(raw)
+        with patch('app.boto3.client', new=fake), \
+             patch('app.emit_metric') as mock_metric:
+            email_app.lambda_handler(ses_event(), None)
+        mock_metric.assert_called_once_with('BadEmail')
+
     def test_non_utf8_body_returns_400(self):
         raw = (
             b"From: Sensaphone <alerts@sensaphone.net>\r\n"
@@ -228,6 +238,15 @@ class TestSupplyForwardingGate(unittest.TestCase):
     def test_forwarding_disabled_by_env(self):
         with patch.dict(os.environ, {'SUPPLY_INVOKE': 'false'}):
             self.assertFalse(email_app.supply_forwarding_enabled())
+
+    def test_paused_forwarding_emits_metric(self):
+        fake = FakeAws(self.raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn',
+                                    'SUPPLY_INVOKE': 'false'}), \
+             patch('app.emit_metric') as mock_metric:
+            email_app.lambda_handler(ses_event(), None)
+        mock_metric.assert_called_once_with('ForwardingPaused')
 
     def test_paused_forwarding_skips_lambda_invoke(self):
         fake = FakeAws(self.raw)
