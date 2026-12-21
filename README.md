@@ -138,7 +138,11 @@ The cutover is ordered, and the first step is **not** in this repo:
    `channel=ses` continues.
 3. Deploy this template, which drops the WorkMail invoke permission and the
    `workmailmessageflow:GetRawMessageContent` policy.
-4. Optionally delete the WorkMail organization once nothing writes to the
+4. Remove any hand-added `AllowWorkMail` resource policy on the function --
+   the WorkMail console integration creates one outside CloudFormation, so step 3
+   does not touch it. Check with `aws lambda get-policy`; the SES statement should
+   be the only one left.
+5. Optionally delete the WorkMail organization once nothing writes to the
    mailbox.
 
 Doing step 3 before step 1 gives WorkMail invocations `AccessDenied` errors
