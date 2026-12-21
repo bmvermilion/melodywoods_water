@@ -77,6 +77,11 @@ Resources:
               Action:
                 - kms:Decrypt
               Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/${KmsKeyId}"
+            # Async failures (email -> supply) land on the alert topic.
+            - Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: !Ref AlertTopic
       Events:
         Schedule1:
           Type: Schedule
@@ -180,6 +185,20 @@ Resources:
       FunctionName: !Ref email
       Principal: ses.amazonaws.com
       SourceAccount: !Ref AWS::AccountId
+
+  # The alert handler invokes supply asynchronously. Without a destination a
+  # failed async invocation is retried twice and then discarded with no trace
+  # beyond supply's own error log.
+  SupplyAsyncFailures:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref supply
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      MaximumEventAgeInSeconds: 3600
+      DestinationConfig:
+        OnFailure:
+          Destination: !Ref AlertTopic
 
   # Canary. Verifies the automation can still read Sensaphone and still
   # understands an alert. Device power/online state is ignored on purpose:

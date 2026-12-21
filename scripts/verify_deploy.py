@@ -33,6 +33,8 @@ def parse_args(argv=None):
     parser.add_argument("--stack", default="melody-woods-water")
     parser.add_argument("--expect-dry-run", choices=["true", "false"], default="false",
                         help="expected DRY_RUN value on the functions")
+    parser.add_argument("--expect-log-retention", type=int, default=60,
+                        help="expected CloudWatch log retention in days (0 to skip)")
     return parser.parse_args(argv)
 
 
@@ -115,6 +117,23 @@ def main(argv=None):
         elif not confirmed:
             failures.append("alert email subscription is pending confirmation; "
                             "nothing will be delivered until the link is clicked")
+
+    # An async invoke of supply with no failure destination is discarded after
+    # two retries, so the alarm that should have fired never exists.
+    invoke_config = lam.get_function_event_invoke_config(FunctionName=names["supply"])
+    on_failure = invoke_config.get("DestinationConfig", {}).get("OnFailure", {})
+    if not on_failure.get("Destination"):
+        failures.append("supply has no async on-failure destination")
+
+    if args.expect_log_retention:
+        log_groups = session.client("logs")
+        for logical in FUNCTIONS:
+            group = f"/aws/lambda/{names[logical]}"
+            found = log_groups.describe_log_groups(logGroupNamePrefix=group)["logGroups"]
+            retention = found[0].get("retentionInDays") if found else None
+            if found and retention != args.expect_log_retention:
+                failures.append(f"{logical}: log retention {retention!r}, "
+                                f"expected {args.expect_log_retention}")
 
     email_env = lam.get_function_configuration(
         FunctionName=names["email"])["Environment"]["Variables"]

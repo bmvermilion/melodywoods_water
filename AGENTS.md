@@ -57,7 +57,8 @@ The `WorkmailAction` rule was **disabled on 2026-12-21**, leaving `DirectToLambd
 - [x] Alarms: handler errors, EventBridge `FailedInvocations`, heartbeat on `supply`/`tank88k` invocations, refused actuation, unreadable alert email, forwarding paused, missing SSM parameter, Sensaphone auth failure.
 - [x] Hourly canary (`healthcheck/`): reads `system_status`, asserts the expected device names and a numeric `88k Level`, parses known chlorine-low and power-off bodies, asserts the SES receipt rule still invokes the handler and still saves to the expected bucket, and publishes `CanarySuccess`. Catches parser drift, a silently failing login and receipt-rule drift -- all of which return 200 "No action required" or nothing at all. Deliberately ignores device online/power state and a 0 level reading: those are Sensaphone's alarms and the handlers' problem.
 - [x] Code-side signals use the Embedded Metric Format (`pysensaphone/metrics.py`): `RefusedActuation`, `BadEmail`, `ForwardingPaused`, `MissingParameter`, `AuthFailure`. No `AWS::Logs::MetricFilter` resources remain, so a reworded message cannot disable an alarm.
-- [ ] Later: on-failure destination for the async `email -> supply` invoke, and log retention moved into the template.
+- [x] Async `email -> supply` invocations have an `OnFailure` destination on the alert topic (max 2 retries, events older than an hour dropped).
+- [x] Log retention is 60 days, applied by `make log-retention` after each deploy. The groups are created implicitly by Lambda, so they are not in the template; adopting them needs a CloudFormation import and is still open.
 
 ### Dry Run Semantics
 `DRY_RUN=true` means **no Sensaphone writes at all**, including safety paths.

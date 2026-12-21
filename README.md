@@ -162,6 +162,17 @@ or a parser that stops matching so every alert becomes "No action required". It
 publishes `CanarySuccess` to `MelodyWoodsHealth`; a failure publishes 0, and a
 crash publishes nothing, which the alarm treats as breaching.
 
+Two supporting settings:
+
+- **Async failures**: `supply` has an `OnFailure` destination pointing at the
+  alert topic. The alert handler invokes it asynchronously; without this a failed
+  invocation is retried twice and then discarded, leaving only a log line. Events
+  older than an hour are dropped rather than retried late.
+- **Log retention**: 60 days, applied by `make log-retention` (called at the end
+  of `make deploy`, `LOG_RETENTION_DAYS` to change). The log groups are created
+  implicitly by Lambda, so adopting them into the template needs a CloudFormation
+  import; until then this is the reproducible alternative to a console edit.
+
 Deliberate omissions: nothing alerts on *system behaviour* — power loss,
 offline sentinels and level alarms are handled by the logic and already arrive
 as Sensaphone email. The canary ignores device online/power state for the same

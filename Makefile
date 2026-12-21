@@ -1,6 +1,6 @@
 # Makefile for Melody Woods Water Automation
 
-.PHONY: build deploy test test-unit test-integration lint check-git check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy logs-supply logs-tank logs-email logs-canary clean
+.PHONY: build deploy test test-unit test-integration lint check-git check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy log-retention logs-supply logs-tank logs-email logs-canary clean
 
 # Default AWS Profile and Stack Name
 PROFILE ?= melody
@@ -25,6 +25,9 @@ DRY_RUN ?= false
 # Set ALLOW_DIRTY=1 to deploy a tree that is not committed (the stamp is then
 # recorded with a -dirty suffix instead of being caught by check-git).
 ALLOW_DIRTY ?= 0
+
+# CloudWatch log retention applied after each deploy (see scripts/set_log_retention.py).
+LOG_RETENTION_DAYS ?= 60
 
 # Address subscribed to the alert SNS topic. Required on the first deploy after
 # monitoring was added; afterwards CloudFormation keeps the existing value, so
@@ -92,6 +95,9 @@ deploy: check-git build test
 	$(SAM) deploy --profile $(PROFILE) --parameter-overrides \
 		DryRun=$(DRY_RUN) BuildStamp=$(BUILD_STAMP) \
 		$(if $(ALERT_EMAIL),AlertEmail=$(ALERT_EMAIL),)
+	@$(MAKE) --no-print-directory log-retention || \
+		echo "WARNING: could not apply log retention; run 'make log-retention'"
+
 
 test: lint test-unit test-integration
 
@@ -126,6 +132,10 @@ verify-ses:
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_chlorine_low.eml --expect off --profile $(PROFILE) && \
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_off.eml --expect off --profile $(PROFILE) && \
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_restored.eml --expect on --profile $(PROFILE)
+
+log-retention:
+	@echo "Applying $(LOG_RETENTION_DAYS)-day CloudWatch log retention..."
+	$(PYTHON) scripts/set_log_retention.py --profile $(PROFILE) --days $(LOG_RETENTION_DAYS)
 
 # Proves the deployed functions match this checkout: BUILD_STAMP, layer version,
 # and the DRY_RUN / SUPPLY_INVOKE flags. Catches a stale .aws-sam build, a
