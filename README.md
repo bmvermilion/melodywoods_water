@@ -143,6 +143,7 @@ until it is clicked the topic delivers nothing and every alarm is silent.
 | `alert-forwarding-paused` | `ForwardingPaused` metric | forwarding left paused after maintenance or a `verify-ses` run |
 | `ssm-parameter-missing` | `MissingParameter` metric | a timer or threshold fell back to its hardcoded value |
 | `sensaphone-auth-failing` | `AuthFailure` metric, 5 min | login is broken: every API call will fail on the next run |
+| `canary-failing` | hourly canary published 0, or nothing | the automation can no longer read Sensaphone or no longer parses its alerts |
 
 The code-side signals (`RefusedActuation`, `BadEmail`, `ForwardingPaused`,
 `MissingParameter`, `AuthFailure`) are emitted by the code itself using the
@@ -151,10 +152,35 @@ patterns, so rewording a message cannot silently disable an alarm -- two of thos
 messages live in the shared library, where a refactor would have broken the
 filters unnoticed.
 
+**The canary** (`healthcheck/`) runs hourly and answers one question: can this
+stack still read Sensaphone and still understand an alert? It checks that the
+expected device names come back, that `88k Level` has a numeric reading, and that
+known chlorine-low and power-off bodies still parse -- plus that the SES receipt
+rule still invokes the handler and still saves to the expected bucket. Those are
+the failures that return HTTP 200: a login that succeeds into an empty response,
+or a parser that stops matching so every alert becomes "No action required". It
+publishes `CanarySuccess` to `MelodyWoodsHealth`; a failure publishes 0, and a
+crash publishes nothing, which the alarm treats as breaching.
+
+Two supporting settings:
+
+- **Async failures**: `supply` has an `OnFailure` destination pointing at the
+  alert topic. The alert handler invokes it asynchronously; without this a failed
+  invocation is retried twice and then discarded, leaving only a log line. Events
+  older than an hour are dropped rather than retried late.
+- **Log retention**: 60 days, applied by `make log-retention` (called at the end
+  of `make deploy`, `LOG_RETENTION_DAYS` to change). The log groups are created
+  implicitly by Lambda, so adopting them into the template needs a CloudFormation
+  import; until then this is the reproducible alternative to a console edit, and
+  `make verify-deploy` fails if a group's retention drifts from the expected
+  value.
+
 Deliberate omissions: nothing alerts on *system behaviour* — power loss,
 offline sentinels and level alarms are handled by the logic and already arrive
-as Sensaphone email. Alarms notify on state transitions only, so a sustained
-fault (an hour of refused runs) pages once rather than every run.
+as Sensaphone email. The canary ignores device online/power state for the same
+reason, and does not treat a 0 level reading as a canary failure. Alarms notify
+on state transitions only, so a sustained fault (an hour of refused runs) pages
+once rather than every run.
 
 ## Retiring WorkMail
 

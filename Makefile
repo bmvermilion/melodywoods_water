@@ -1,6 +1,6 @@
 # Makefile for Melody Woods Water Automation
 
-.PHONY: build deploy test test-unit test-integration lint check-git check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy logs-supply logs-tank logs-email clean
+.PHONY: build deploy test test-unit test-integration lint check-git check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy log-retention logs-supply logs-tank logs-email logs-canary clean
 
 # Default AWS Profile and Stack Name
 PROFILE ?= melody
@@ -26,6 +26,9 @@ DRY_RUN ?= false
 # recorded with a -dirty suffix instead of being caught by check-git).
 ALLOW_DIRTY ?= 0
 
+# CloudWatch log retention applied after each deploy (see scripts/set_log_retention.py).
+LOG_RETENTION_DAYS ?= 60
+
 # Address subscribed to the alert SNS topic. Required on the first deploy after
 # monitoring was added; afterwards CloudFormation keeps the existing value, so
 # it can be left unset. SNS sends one confirmation email that must be clicked.
@@ -39,7 +42,7 @@ BUILD_STAMP ?= $(shell git rev-parse --short HEAD 2>/dev/null)$(shell \
 # Fail fast on syntax errors before anything reaches AWS.
 lint:
 	@echo "Byte-compiling Lambda handlers and the vendored layer..."
-	$(PYTHON) -m compileall -q supply 88k_tank email scripts layers/pysensaphone/python/pysensaphone
+	$(PYTHON) -m compileall -q supply 88k_tank email healthcheck scripts layers/pysensaphone/python/pysensaphone
 	@echo "Linting the SAM template..."
 	$(CFN_LINT) template.yaml
 
@@ -92,6 +95,9 @@ deploy: check-git build test
 	$(SAM) deploy --profile $(PROFILE) --parameter-overrides \
 		DryRun=$(DRY_RUN) BuildStamp=$(BUILD_STAMP) \
 		$(if $(ALERT_EMAIL),AlertEmail=$(ALERT_EMAIL),)
+	@$(MAKE) --no-print-directory log-retention || \
+		echo "WARNING: could not apply log retention; run 'make log-retention'"
+
 
 test: lint test-unit test-integration
 
@@ -101,6 +107,7 @@ test-unit:
 	$(PYTHON) tests/unit/test_tank_logic.py && \
 	$(PYTHON) tests/unit/test_email_logic.py && \
 	$(PYTHON) tests/unit/test_email_ses_path.py && \
+	$(PYTHON) tests/unit/test_canary.py && \
 	$(PYTHON) tests/unit/test_auth_logic.py
 
 # Needs docker + sam + AWS creds; self-skips when unavailable.
@@ -126,6 +133,10 @@ verify-ses:
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_off.eml --expect off --profile $(PROFILE) && \
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_restored.eml --expect on --profile $(PROFILE)
 
+log-retention:
+	@echo "Applying $(LOG_RETENTION_DAYS)-day CloudWatch log retention..."
+	$(PYTHON) scripts/set_log_retention.py --profile $(PROFILE) --days $(LOG_RETENTION_DAYS)
+
 # Proves the deployed functions match this checkout: BUILD_STAMP, layer version,
 # and the DRY_RUN / SUPPLY_INVOKE flags. Catches a stale .aws-sam build, a
 # deploy from the wrong branch, or a hand-run 'sam deploy'.
@@ -141,6 +152,9 @@ logs-tank:
 
 logs-email:
 	$(SAM) logs -n email --stack-name $(STACK_NAME) --profile $(PROFILE) --tail
+
+logs-canary:
+	$(SAM) logs -n healthcheck --stack-name $(STACK_NAME) --profile $(PROFILE) --tail
 
 clean:
 	rm -rf .aws-sam
