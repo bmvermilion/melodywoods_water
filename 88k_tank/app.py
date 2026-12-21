@@ -24,13 +24,9 @@ def parse_voltage(value):
 def set_pump_output(creds, device_id, zone_id, value, reason, current_value=None):
     """Writes the 88k Pump relay, skipping no-op writes and honouring DRY_RUN.
 
-    The hourly run re-evaluates the night window every hour, so without the
-    "already in the desired state" check the relay is rewritten each hour while
-    the pump is already running (and again after a high-limit shutoff).
-    supply.change_pump() short-circuits the same way.
-
-    A dry-run deployment promises no Sensaphone writes at all -- safety paths
-    included -- so the intent is logged and a synthetic success is returned.
+    The hourly run re-decides the night window every hour, so a write only
+    happens on a real state change (as supply.change_pump() already does).
+    Under DRY_RUN the intent is logged and a synthetic success returned.
     """
     desired = 'on' if value else 'off'
     if str(current_value or '').strip().lower() == desired:
@@ -84,20 +80,17 @@ def lambda_handler(event, context):
 
     data = None
 
-    # Freshness guards. An offline sentinel keeps returning its last known
-    # values: is_online flips to false, but power_value stays "On" and the A/C
-    # voltage and tank level freeze. On 2026-12-14 the 88kTank lost only its
-    # internet connection; the API kept reporting 22.886 Ft while the real
-    # level climbed past 24 Ft, and the 9PM job pumped ~3,000 Gal into it.
+    # An offline sentinel keeps returning its last known values: is_online goes
+    # false, but power_value stays "On" and the level and A/C voltage freeze
+    # (2026-12-14: 22.886 Ft reported while the real level passed 24 Ft).
     if not tp_device['is_online']:
         msg = f'TreatmentPlant offline (last power {tp_power}); refusing to actuate 88k Pump'
         logger.critical(msg)
         return water_logic.format_lambda_result(503, "88k Pump Control", msg, None, devices, event)
 
-    # Without a live sentinel the level is whatever it last reported. A level
-    # that is offline, or not a positive depth, must never start the 5hp pump.
-    # A reading of 0 or below is a sensor fault (a dead 4-20mA loop), not an
-    # empty tank: the site is left for someone to inspect and run manually.
+    # A level that is offline or non-positive cannot be trusted: 0 reads come
+    # from a dead 4-20mA loop, so treat them as a sensor fault for a person to
+    # inspect -- never as an empty tank.
     blocked = None
     if not tank_device['is_online']:
         blocked = (f'88kTank offline: level unknown (last {level_88k} Ft, '
@@ -123,8 +116,7 @@ def lambda_handler(event, context):
         pump_value = 0
         msg = "Explicit OFF requested"
     elif event.get('pump') == 'on':
-        # Scheduled ON (9PM). Never start on a tank already at/above the high
-        # limit: this branch used to ignore the level entirely.
+        # Scheduled ON. Do not start a tank already at/above the high limit.
         if current_time.hour == 21:
             if level_88k < shutoff_level:
                 pump_value = 1
@@ -144,11 +136,9 @@ def lambda_handler(event, context):
             msg = f'88k Level at Noon High Limit {level_88k}'
         elif level_88k < shutoff_noon_level and (
                 current_time.hour >= 21 or current_time.hour <= 7):
-            # Night fill window, 21:00-07:59. Evaluating it on the hourly run as
-            # well as at 9 PM is the catch-up: the 9 PM schedule is a single
-            # attempt per night, so a blocked one (offline sentinel, bad level)
-            # would otherwise wait for the next night. Gated below the noon
-            # level so a high-limit shutoff cannot start an hourly on/off cycle.
+            # Night fill, 21:00-07:59. Evaluated hourly too, so a blocked 9 PM
+            # attempt recovers the same night. Gated below the noon level so a
+            # high-limit shutoff cannot start an hourly on/off cycle.
             pump_value = 1
             msg = f'88k Night Fill {level_88k} (below {shutoff_noon_level} Ft)'
 

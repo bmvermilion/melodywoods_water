@@ -16,9 +16,9 @@ logger.setLevel(logging.INFO)
 def describe_event(event):
     """Identifies the inbound channel and Sensaphone message id.
 
-    SES writes the raw message to S3 under the SES message id and then invokes
-    this function; WorkMail invokes it with its own message id. Both channels
-    are active, so the channel is logged to keep duplicate deliveries visible.
+    SES writes the raw message to S3 under its message id; WorkMail invokes with
+    its own. Both are live, so the channel is logged to keep double delivery
+    visible.
     """
     records = event.get('Records') or []
     if records and records[0].get('eventSource') == 'aws:ses':
