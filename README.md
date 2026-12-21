@@ -171,7 +171,9 @@ Two supporting settings:
 - **Log retention**: 60 days, applied by `make log-retention` (called at the end
   of `make deploy`, `LOG_RETENTION_DAYS` to change). The log groups are created
   implicitly by Lambda, so adopting them into the template needs a CloudFormation
-  import; until then this is the reproducible alternative to a console edit.
+  import; until then this is the reproducible alternative to a console edit, and
+  `make verify-deploy` fails if a group's retention drifts from the expected
+  value.
 
 Deliberate omissions: nothing alerts on *system behaviour* — power loss,
 offline sentinels and level alarms are handled by the logic and already arrive

@@ -58,7 +58,11 @@ The `WorkmailAction` rule was **disabled on 2026-12-21**, leaving `DirectToLambd
 - [x] Hourly canary (`healthcheck/`): reads `system_status`, asserts the expected device names and a numeric `88k Level`, parses known chlorine-low and power-off bodies, asserts the SES receipt rule still invokes the handler and still saves to the expected bucket, and publishes `CanarySuccess`. Catches parser drift, a silently failing login and receipt-rule drift -- all of which return 200 "No action required" or nothing at all. Deliberately ignores device online/power state and a 0 level reading: those are Sensaphone's alarms and the handlers' problem.
 - [x] Code-side signals use the Embedded Metric Format (`pysensaphone/metrics.py`): `RefusedActuation`, `BadEmail`, `ForwardingPaused`, `MissingParameter`, `AuthFailure`. No `AWS::Logs::MetricFilter` resources remain, so a reworded message cannot disable an alarm.
 - [x] Async `email -> supply` invocations have an `OnFailure` destination on the alert topic (max 2 retries, events older than an hour dropped).
-- [x] Log retention is 60 days, applied by `make log-retention` after each deploy. The groups are created implicitly by Lambda, so they are not in the template; adopting them needs a CloudFormation import and is still open.
+- [x] Log retention is 60 days, applied by `make log-retention` after each deploy.
+
+#### Decisions (do not re-litigate without new information)
+- **Log retention stays scripted, not declarative.** The groups are created implicitly by Lambda, so putting them in the template needs a one-time CloudFormation IMPORT on a live stack; pointing the functions at new group names would work but breaks `sam logs` and therefore `make logs-*`. Drift is already covered: `make verify-deploy` fails if any group's retention differs from the expected value. Revisit only if retention settings start changing often.
+- **Won't do: detecting that no alert email arrived at all.** Real alarms are months apart, so any "no email in N days" threshold is either uselessly loose or permanently noisy, and nothing on our side can know an email *should* have arrived. The canary covers the failure we can see - the receipt rule no longer invoking, or the parser no longer matching. If this is ever needed, the only honest version is Sensaphone sending a periodic check-in that we then expect.
 
 ### Dry Run Semantics
 `DRY_RUN=true` means **no Sensaphone writes at all**, including safety paths.
