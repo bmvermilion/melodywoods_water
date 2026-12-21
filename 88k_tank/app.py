@@ -8,19 +8,6 @@ logging.getLogger("botocore").setLevel(logging.WARNING)
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
-# A/C Pwr is a 4-20mA reading of the tank site's AC voltage (~117-122 V).
-# Below this it is either on battery backup or the loop has failed.
-MIN_AC_VOLTS = 90
-
-
-def parse_voltage(value):
-    """Returns a float from a 4-20mA voltage reading, or None if unusable."""
-    try:
-        return float(str(value).strip())
-    except (TypeError, ValueError):
-        return None
-
-
 def set_pump_output(creds, device_id, zone_id, value, reason, current_value=None):
     """Writes the 88k Pump relay, skipping no-op writes and honouring DRY_RUN.
 
@@ -72,13 +59,16 @@ def lambda_handler(event, context):
     tank_power = tank_device['power_value']
     level_88k = water_logic.parse_tank_level(level_zone['value'])
 
-    ac_zone = water_logic.find_zone(tank_device, 'A/C Pwr')
-    tank_ac = parse_voltage(ac_zone['value']) if ac_zone else None
-    if tank_ac is not None and tank_ac <= 0:
-        tank_ac = None  # sensor gap, not a measurement
-    tank_has_ac = tank_ac is None or tank_ac >= MIN_AC_VOLTS
-
     data = None
+
+    # Only the pump site's power gates the pump; the 88k's own AC does not. The
+    # tank runs on battery/UPS, so while it is online and reporting a level the
+    # measurement is live even if utility power is out. Log it and carry on.
+    if tank_power != 'On':
+        ac_zone = water_logic.find_zone(tank_device, 'A/C Pwr')
+        logger.warning("88kTank reports no utility power (power=%s, A/C Pwr=%s); "
+                       "level is live, continuing", tank_power,
+                       ac_zone['value'] if ac_zone else 'unknown')
 
     # An offline sentinel keeps returning its last known values: is_online goes
     # false, but power_value stays "On" and the level and A/C voltage freeze
@@ -145,14 +135,12 @@ def lambda_handler(event, context):
     # Execution with Power Safety
     status_code = 200
 
-    if tp_power == "On" and tank_power == "On" and tank_has_ac and pump_value is not None:
+    if tp_power == "On" and pump_value is not None:
         data = set_pump_output(creds, device_id, zone_id, pump_value, msg, pump_zone['value'])
         if not data['result']['success']:
             status_code = data['result']['code']
-    elif tp_power == "Off" or tank_power == "Off" or not tank_has_ac:
-        ac_desc = f'{tank_ac} V' if tank_ac is not None else 'unknown'
-        msg = (f'Power Out - TP {tp_power} - 88k {tank_power} - AC {ac_desc}. '
-               f'Shutting off for safety.')
+    elif tp_power == "Off":
+        msg = f'Power Out - TreatmentPlant {tp_power}. Shutting off for safety.'
         data = set_pump_output(creds, device_id, zone_id, 0, 'power out', pump_zone['value'])
         status_code = 503
 
