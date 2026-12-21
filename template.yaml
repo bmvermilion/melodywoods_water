@@ -14,6 +14,11 @@ Parameters:
       every function so 'make verify-deploy' can prove what is running matches
       what was built.
     Default: "unknown"
+  AlertEmail:
+    Type: String
+    Description: >-
+      Address subscribed to the alert topic. SNS sends a confirmation link once;
+      until it is clicked nothing is delivered.
   KmsKeyId:
     Type: String
     Description: >-
@@ -175,6 +180,297 @@ Resources:
       FunctionName: !Ref email
       Principal: ses.amazonaws.com
       SourceAccount: !Ref AWS::AccountId
+
+  # ---------------------------------------------------------------------------
+  # Monitoring. Everything here is in the template on purpose: the SES receipt
+  # rules proved how easily an out-of-band setting drifts and stops working
+  # without anyone noticing.
+  # ---------------------------------------------------------------------------
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: melody-woods-alerts
+      DisplayName: Melody Woods Water
+
+  AlertSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref AlertTopic
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowCloudWatchAlarms
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+
+  # Unhandled exceptions in any handler: the November KeyError would have fired this.
+  HandlerErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-handler-errors"
+      AlarmDescription: >-
+        A handler raised an unhandled exception. Check 'make logs-supply',
+        'make logs-tank' or 'make logs-email' for the traceback.
+      Metrics:
+        - Id: supplyerrors
+          MetricStat:
+            Metric:
+              Namespace: AWS/Lambda
+              MetricName: Errors
+              Dimensions:
+                - Name: FunctionName
+                  Value: !Ref supply
+            Period: 300
+            Stat: Sum
+          ReturnData: false
+        - Id: tankerrors
+          MetricStat:
+            Metric:
+              Namespace: AWS/Lambda
+              MetricName: Errors
+              Dimensions:
+                - Name: FunctionName
+                  Value: !Ref tank88k
+            Period: 300
+            Stat: Sum
+          ReturnData: false
+        - Id: emailerrors
+          MetricStat:
+            Metric:
+              Namespace: AWS/Lambda
+              MetricName: Errors
+              Dimensions:
+                - Name: FunctionName
+                  Value: !Ref email
+            Period: 300
+            Stat: Sum
+          ReturnData: false
+        - Id: total
+          Expression: supplyerrors+tankerrors+emailerrors
+          Label: Handler errors
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # A schedule that cannot invoke the function produces no Lambda metric at all,
+  # so this is the only signal that the automation stopped being triggered.
+  ScheduleFailures:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-schedule-failures"
+      AlarmDescription: >-
+        EventBridge could not invoke a scheduled handler. Usually a missing
+        lambda:InvokeFunction permission or a deleted/disabled rule.
+      Metrics:
+        - Id: well3
+          MetricStat:
+            Metric:
+              Namespace: AWS/Events
+              MetricName: FailedInvocations
+              Dimensions:
+                - Name: RuleName
+                  Value: well3-timer
+            Period: 300
+            Stat: Sum
+          ReturnData: false
+        - Id: hourly
+          MetricStat:
+            Metric:
+              Namespace: AWS/Events
+              MetricName: FailedInvocations
+              Dimensions:
+                - Name: RuleName
+                  Value: 88kpump-hourly
+            Period: 300
+            Stat: Sum
+          ReturnData: false
+        - Id: ninepm
+          MetricStat:
+            Metric:
+              Namespace: AWS/Events
+              MetricName: FailedInvocations
+              Dimensions:
+                - Name: RuleName
+                  Value: 88kpump-on-9pm
+            Period: 300
+            Stat: Sum
+          ReturnData: false
+        - Id: total
+          Expression: well3+hourly+ninepm
+          Label: Failed schedule invocations
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # Heartbeats: silence is the failure mode nothing else catches.
+  SupplyHeartbeat:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-supply-not-running"
+      AlarmDescription: >-
+        supply has run fewer than twice in the last hour (expected every 15
+        minutes). The rule or the function has stopped firing.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref supply
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 2
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  TankHeartbeat:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-tank88k-not-running"
+      AlarmDescription: >-
+        tank88k has not run in the last hour (expected hourly). The 9 PM fill and
+        high-limit shutoff are not being evaluated.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref tank88k
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # ---------------------------------------------------------------------------
+  # Signals emitted by the code itself via the Embedded Metric Format (see
+  # pysensaphone/metrics.py), so there are no log filter patterns to drift out
+  # of sync with the messages: runs that returned 200 but declined to act, or
+  # could not parse an alert.
+  # ---------------------------------------------------------------------------
+  RefusedActuationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-pump-refused-to-run"
+      AlarmDescription: >-
+        The 88k handler declined to run the 5hp pump because the tank data was
+        offline or invalid. A person needs to inspect the site.
+      Namespace: MelodyWoods
+      MetricName: RefusedActuation
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+
+  BadEmailAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-alert-email-unreadable"
+      AlarmDescription: >-
+        An alert email arrived but could not be parsed or decoded, so it was
+        dropped.
+      Namespace: MelodyWoods
+      MetricName: BadEmail
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+
+  ForwardingPausedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-alert-forwarding-paused"
+      AlarmDescription: >-
+        SUPPLY_INVOKE is false: alerts are being parsed but not forwarded to
+        supply. Expected only during make verify-ses or maintenance.
+      Namespace: MelodyWoods
+      MetricName: ForwardingPaused
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+
+
+  MissingParamAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-ssm-parameter-missing"
+      AlarmDescription: >-
+        A handler ran without one of its SSM parameters and used the hardcoded
+        fallback. The parameter needs restoring.
+      Namespace: MelodyWoods
+      MetricName: MissingParameter
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+
+
+  AuthFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-sensaphone-auth-failing"
+      AlarmDescription: >-
+        Login to Sensaphone is failing. Every handler that needs the API will
+        fail on its next run. Check the credential blob and KMS key.
+      Namespace: MelodyWoods
+      MetricName: AuthFailure
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
 
 Outputs:
   emailArn:

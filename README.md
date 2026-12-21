@@ -122,6 +122,40 @@ deployment does not survive the next deploy. Set `SUPPLY_INVOKE` to `false` by
 hand to pause alert forwarding during maintenance; the handler logs a warning
 and reports the forward as a non-success (`forwarded: false`) while paused.
 
+## Monitoring and alerts
+
+Everything here lives in `template.yaml` so it cannot drift the way the SES
+receipt rules did. Alarms publish to the SNS topic `melody-woods-alerts`, which
+has one email subscription.
+
+**Confirm the subscription.** SNS emails a confirmation link on the first deploy;
+until it is clicked the topic delivers nothing and every alarm is silent.
+`make verify-deploy` fails while a subscription is unconfirmed.
+
+| alarm | fires when | what it means |
+|---|---|---|
+| `handler-errors` | any handler raises in 5 min | unhandled exception (the November `KeyError` would have caught) |
+| `schedule-failures` | EventBridge fails to invoke | the automation is not being triggered at all |
+| `supply-not-running` | < 2 runs in an hour | the 15-minute timer stopped |
+| `tank88k-not-running` | < 1 run in an hour | the hourly check and 9 PM fill stopped |
+| `pump-refused-to-run` | `RefusedActuation` metric | the 88k declined to run the pump: offline or invalid level, someone should inspect |
+| `alert-email-unreadable` | `BadEmail` metric | an alarm email arrived and was dropped |
+| `alert-forwarding-paused` | `ForwardingPaused` metric | forwarding left paused after maintenance or a `verify-ses` run |
+| `ssm-parameter-missing` | `MissingParameter` metric | a timer or threshold fell back to its hardcoded value |
+| `sensaphone-auth-failing` | `AuthFailure` metric, 5 min | login is broken: every API call will fail on the next run |
+
+The code-side signals (`RefusedActuation`, `BadEmail`, `ForwardingPaused`,
+`MissingParameter`, `AuthFailure`) are emitted by the code itself using the
+Embedded Metric Format (`pysensaphone/metrics.py`). There are no log filter
+patterns, so rewording a message cannot silently disable an alarm -- two of those
+messages live in the shared library, where a refactor would have broken the
+filters unnoticed.
+
+Deliberate omissions: nothing alerts on *system behaviour* — power loss,
+offline sentinels and level alarms are handled by the logic and already arrive
+as Sensaphone email. Alarms notify on state transitions only, so a sustained
+fault (an hour of refused runs) pages once rather than every run.
+
 ## Retiring WorkMail
 
 Sensaphone alerts arrive through SES only. WorkMail was retired because it

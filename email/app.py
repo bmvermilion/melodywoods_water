@@ -1,5 +1,6 @@
 # Only the email parser is used here; auth/SSM/KMS belong to the other handlers.
 from pysensaphone.email_parser import SensaphoneEmailParser
+from pysensaphone.metrics import emit_metric
 import boto3
 import email
 import os
@@ -112,12 +113,14 @@ def invoke_supply_lambda(payload):
 def lambda_handler(event, context):
     channel, message_id = describe_event(event)
     if not supply_forwarding_enabled():
+        emit_metric('ForwardingPaused')
         logger.warning("SUPPLY_INVOKE is false: alerts will be parsed but not forwarded "
                        "(channel=%s messageId=%s)", channel, message_id)
 
     body_text = get_email_body(event)
     if not body_text:
         logger.warning("Could not parse email body (channel=%s messageId=%s)", channel, message_id)
+        emit_metric('BadEmail')
         return {'statusCode': 400, 'body': 'Could not parse email body'}
 
     parser = SensaphoneEmailParser(body_text)

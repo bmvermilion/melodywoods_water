@@ -7,6 +7,7 @@ from base64 import b64decode
 from pathlib import Path
 from botocore.exceptions import ClientError
 from .get_sensaphone import sensaphone_request
+from .metrics import emit_metric
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,7 @@ def sensaphone_login() -> dict:
         logger.info('Auth Success')
         return creds
     else:
+        emit_metric('AuthFailure')
         logger.error(f"Auth Failure Sensaphone Account: {json.dumps(r)}")
         return False
 

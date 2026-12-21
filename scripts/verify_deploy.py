@@ -22,6 +22,7 @@ import boto3
 
 FUNCTIONS = ("email", "supply", "tank88k")
 LAYER_NAME = "pysensaphone-lib"
+ALERT_TOPIC_NAME = "melody-woods-alerts"
 
 
 def parse_args(argv=None):
@@ -96,6 +97,24 @@ def main(argv=None):
         if env.get("DRY_RUN") != args.expect_dry_run:
             failures.append(f"{logical}: DRY_RUN={env.get('DRY_RUN')!r}, "
                             f"expected {args.expect_dry_run!r}")
+
+    # An unconfirmed SNS email subscription silently delivers nothing, which is
+    # the same class of failure as an unconfirmed receipt rule.
+    sns = session.client("sns")
+    topics = {t["TopicArn"].rsplit(":", 1)[-1]: t["TopicArn"]
+              for t in sns.list_topics()["Topics"]}
+    topic_arn = topics.get(ALERT_TOPIC_NAME)
+    if not topic_arn:
+        failures.append(f"alert topic {ALERT_TOPIC_NAME!r} does not exist")
+    else:
+        subs = sns.list_subscriptions_by_topic(TopicArn=topic_arn)["Subscriptions"]
+        confirmed = [s for s in subs if s["SubscriptionArn"] != "PendingConfirmation"]
+        print(f"\nalert topic: {len(subs)} subscription(s), {len(confirmed)} confirmed")
+        if not subs:
+            failures.append(f"alert topic {ALERT_TOPIC_NAME!r} has no subscriptions")
+        elif not confirmed:
+            failures.append("alert email subscription is pending confirmation; "
+                            "nothing will be delivered until the link is clicked")
 
     email_env = lam.get_function_configuration(
         FunctionName=names["email"])["Environment"]["Variables"]

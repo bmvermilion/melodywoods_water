@@ -51,14 +51,13 @@ SES-only handling was verified on 2026-12-17: six real alerts, each with an S3 o
 
 The `WorkmailAction` rule was **disabled on 2026-12-21**, leaving `DirectToLambdaRule` as the only matching rule. Note that `DirectToLambdaRule` is recipient-specific (`controls@...`), so mail to any other address in the domain is now accepted and dropped.
 
-### Monitoring & Alerting (follow-up feature session)
-- [ ] Alert on failures of the automation itself, not just on handled alarms:
-      handler exceptions, unreadable/parse failures, refused actuations (offline
-      sentinel, invalid level, no AC, no power), missing SSM parameters, and the
-      absence of expected email invocations. Candidate: an SNS topic fed by
-      CloudWatch metric filters over the Lambda log groups plus `Errors` alarms.
-      Open questions: where the alerts go, who owns them, and how to avoid alert
-      fatigue from the hourly refused-actuation lines during a long outage.
+### Monitoring & Alerting
+- [x] Alert on failures of the automation itself, not on system behaviour (that is already handled by the logic and arrives as Sensaphone email).
+- [x] SNS topic `melody-woods-alerts` with an email subscription, defined in `template.yaml`. An unconfirmed subscription delivers nothing; `make verify-deploy` fails while it is pending.
+- [x] Alarms: handler errors, EventBridge `FailedInvocations`, heartbeat on `supply`/`tank88k` invocations, refused actuation, unreadable alert email, forwarding paused, missing SSM parameter, Sensaphone auth failure.
+- [ ] Daily canary: read `system_status`, assert expected devices, parse a sample alert and assert the action, publish a custom metric. This is the only check that catches parser drift or silently failing login, both of which return 200 "No action required".
+- [x] Code-side signals use the Embedded Metric Format (`pysensaphone/metrics.py`): `RefusedActuation`, `BadEmail`, `ForwardingPaused`, `MissingParameter`, `AuthFailure`. No `AWS::Logs::MetricFilter` resources remain, so a reworded message cannot disable an alarm.
+- [ ] Later: on-failure destination for the async `email -> supply` invoke, and log retention moved into the template.
 
 ### Dry Run Semantics
 `DRY_RUN=true` means **no Sensaphone writes at all**, including safety paths.
