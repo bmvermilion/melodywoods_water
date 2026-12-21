@@ -17,6 +17,7 @@ from pysensaphone import sensaphone_auth, get_sensaphone, water_logic
 from pysensaphone.email_parser import SensaphoneEmailParser
 import boto3
 import logging
+import os
 import re
 
 logging.getLogger("boto3").setLevel(logging.WARNING)
@@ -88,9 +89,44 @@ def check_parser():
     return problems
 
 
-def check(devices):
+def check_email_plumbing(rules, bucket, function_arn, bucket_policy):
+    """Failures in the SES -> S3 -> Lambda wiring.
+
+    The parser can be perfect and still never run if the receipt rule drifts:
+    disabled, missing its S3 action, saving to the wrong bucket, or its bucket
+    policy no longer allowing SES to write.
+    """
+    problems = []
+    enabled = [r for r in rules if r.get('Enabled')]
+
+    def invokes_handler(rule):
+        return any(a.get('LambdaAction', {}).get('FunctionArn') == function_arn
+                   for a in rule.get('Actions', []))
+
+    matching = [r for r in enabled if invokes_handler(r)]
+    if not matching:
+        problems.append(f"no enabled receipt rule invokes {function_arn}")
+    else:
+        rule = matching[0]
+        buckets = [a['S3Action'].get('BucketName') for a in rule.get('Actions', [])
+                   if 'S3Action' in a]
+        if not buckets:
+            problems.append(f"receipt rule {rule.get('Name')!r} has no S3 action")
+        elif bucket not in buckets:
+            problems.append(f"receipt rule saves to {buckets}, expected {bucket}")
+
+    if 'ses.amazonaws.com' not in (bucket_policy or ''):
+        problems.append(f"bucket policy for {bucket} does not allow ses.amazonaws.com")
+
+    return problems
+
+
+def check(devices, email_plumbing=None):
     """All canary failures as a list of strings."""
-    return check_devices(devices) + check_parser()
+    problems = check_devices(devices) + check_parser()
+    if email_plumbing:
+        problems += email_plumbing
+    return problems
 
 
 def publish(success):
@@ -100,9 +136,31 @@ def publish(success):
                      'Unit': 'Count'}])
 
 
+def email_plumbing():
+    """Reads the SES rules and bucket policy, then checks them."""
+    function_arn = os.environ.get('EMAIL_FUNCTION_ARN')
+    bucket = os.environ.get('EMAIL_BUCKET')
+    if not (function_arn and bucket):
+        return ['canary is misconfigured: EMAIL_FUNCTION_ARN / EMAIL_BUCKET unset']
+
+    ses = boto3.client('ses')
+    active = ses.describe_active_receipt_rule_set().get('Metadata', {}).get('Name')
+    if not active:
+        return ['no active SES receipt rule set']
+
+    rules = ses.describe_receipt_rule_set(RuleSetName=active).get('Rules', [])
+    try:
+        policy = boto3.client('s3').get_bucket_policy(Bucket=bucket)['Policy']
+    except Exception as exc:  # NoSuchBucketPolicy or missing permission
+        logger.warning("Cannot read bucket policy for %s: %s", bucket, exc)
+        policy = ''
+
+    return check_email_plumbing(rules, bucket, function_arn, policy)
+
+
 def lambda_handler(event, context):
     devices = get_sensaphone.system_status(sensaphone_auth.check_valid_session())
-    problems = check(devices)
+    problems = check(devices, email_plumbing())
 
     if problems:
         logger.critical("Canary failed: %s", "; ".join(problems))

@@ -209,6 +209,10 @@ Resources:
       CodeUri: healthcheck/
       Handler: app.lambda_handler
       Description: 'Canary: Sensaphone access and alert parsing'
+      Environment:
+        Variables:
+          EMAIL_FUNCTION_ARN: !GetAtt email.Arn
+          EMAIL_BUCKET: !Ref EmailStorageBucket
       Policies:
         - SSMParameterReadPolicy:
             ParameterName: "*"
@@ -228,6 +232,16 @@ Resources:
               Condition:
                 StringEquals:
                   cloudwatch:namespace: MelodyWoodsHealth
+            # Read-only checks that the alert plumbing still points here.
+            - Effect: Allow
+              Action:
+                - ses:DescribeReceiptRuleSet
+                - ses:ListReceiptRuleSets
+              Resource: "*"
+            - Effect: Allow
+              Action:
+                - s3:GetBucketPolicy
+              Resource: !Sub "arn:aws:s3:::${EmailStorageBucket}"
       Events:
         Canary:
           Type: Schedule

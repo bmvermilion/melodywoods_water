@@ -63,6 +63,59 @@ class TestDeviceChecks(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+class TestEmailPlumbingChecks(unittest.TestCase):
+    """The parser can be perfect and still never run if the receipt rule drifts."""
+
+    ARN = 'arn:aws:lambda:us-east-1:1:function:email'
+    BUCKET = 'melody-woods-water-emails-1'
+    POLICY = '{"Statement":[{"Principal":{"Service":"ses.amazonaws.com"}}]}'
+
+    @staticmethod
+    def rule(**kwargs):
+        base = {
+            'Name': 'DirectToLambdaRule',
+            'Enabled': True,
+            'Actions': [
+                {'S3Action': {'BucketName': TestEmailPlumbingChecks.BUCKET}},
+                {'LambdaAction': {'FunctionArn': TestEmailPlumbingChecks.ARN}},
+            ],
+        }
+        base.update(kwargs)
+        return base
+
+    def test_healthy_plumbing_passes(self):
+        self.assertEqual(
+            canary.check_email_plumbing([self.rule()], self.BUCKET, self.ARN, self.POLICY), [])
+
+    def test_disabled_rule_fails(self):
+        problems = canary.check_email_plumbing(
+            [self.rule(Enabled=False)], self.BUCKET, self.ARN, self.POLICY)
+        self.assertEqual(len(problems), 1)
+        self.assertIn('no enabled receipt rule', problems[0])
+
+    def test_missing_s3_action_fails(self):
+        rule = self.rule()
+        rule['Actions'] = [{'LambdaAction': {'FunctionArn': self.ARN}}]
+        problems = canary.check_email_plumbing([rule], self.BUCKET, self.ARN, self.POLICY)
+        self.assertIn('has no S3 action', problems[0])
+
+    def test_wrong_bucket_fails(self):
+        rule = self.rule()
+        rule['Actions'][0] = {'S3Action': {'BucketName': 'somewhere-else'}}
+        problems = canary.check_email_plumbing([rule], self.BUCKET, self.ARN, self.POLICY)
+        self.assertIn('somewhere-else', problems[0])
+
+    def test_bucket_policy_without_ses_fails(self):
+        problems = canary.check_email_plumbing([self.rule()], self.BUCKET, self.ARN,
+                                               '{"Statement":[]}')
+        self.assertEqual(len(problems), 1)
+        self.assertIn('does not allow ses.amazonaws.com', problems[0])
+
+    def test_unreadable_policy_is_reported(self):
+        problems = canary.check_email_plumbing([self.rule()], self.BUCKET, self.ARN, '')
+        self.assertIn('does not allow ses.amazonaws.com', problems[0])
+
+
 class TestParserChecks(unittest.TestCase):
 
     def test_samples_parse(self):
@@ -74,6 +127,7 @@ class TestHandler(unittest.TestCase):
     def _run(self, devices):
         with patch.object(canary.sensaphone_auth, 'check_valid_session', return_value={}), \
              patch.object(canary.get_sensaphone, 'system_status', return_value=devices), \
+             patch.object(canary, 'email_plumbing', return_value=[]), \
              patch.object(canary, 'publish') as mock_publish:
             result = canary.lambda_handler({}, None)
         return result, mock_publish
