@@ -143,6 +143,7 @@ until it is clicked the topic delivers nothing and every alarm is silent.
 | `alert-forwarding-paused` | `ForwardingPaused` metric | forwarding left paused after maintenance or a `verify-ses` run |
 | `ssm-parameter-missing` | `MissingParameter` metric | a timer or threshold fell back to its hardcoded value |
 | `sensaphone-auth-failing` | `AuthFailure` metric, 5 min | login is broken: every API call will fail on the next run |
+| `canary-failing` | hourly canary published 0, or nothing | the automation can no longer read Sensaphone or no longer parses its alerts |
 
 The code-side signals (`RefusedActuation`, `BadEmail`, `ForwardingPaused`,
 `MissingParameter`, `AuthFailure`) are emitted by the code itself using the
@@ -151,10 +152,22 @@ patterns, so rewording a message cannot silently disable an alarm -- two of thos
 messages live in the shared library, where a refactor would have broken the
 filters unnoticed.
 
+**The canary** (`healthcheck/`) runs hourly and answers one question: can this
+stack still read Sensaphone and still understand an alert? It checks that the
+expected device names come back, that `88k Level` has a numeric reading, and that
+known chlorine-low and power-off bodies still parse -- plus that the SES receipt
+rule still invokes the handler and still saves to the expected bucket. Those are
+the failures that return HTTP 200: a login that succeeds into an empty response,
+or a parser that stops matching so every alert becomes "No action required". It
+publishes `CanarySuccess` to `MelodyWoodsHealth`; a failure publishes 0, and a
+crash publishes nothing, which the alarm treats as breaching.
+
 Deliberate omissions: nothing alerts on *system behaviour* — power loss,
 offline sentinels and level alarms are handled by the logic and already arrive
-as Sensaphone email. Alarms notify on state transitions only, so a sustained
-fault (an hour of refused runs) pages once rather than every run.
+as Sensaphone email. The canary ignores device online/power state for the same
+reason, and does not treat a 0 level reading as a canary failure. Alarms notify
+on state transitions only, so a sustained fault (an hour of refused runs) pages
+once rather than every run.
 
 ## Retiring WorkMail
 
