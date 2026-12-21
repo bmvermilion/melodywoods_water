@@ -82,7 +82,10 @@ Run these from the repo root:
 - `make build`: Lint and build the app with the vendored layer.
 - `make sync-layer`: Copy the library from `../pysensaphone` into the vendored
   layer. Review and commit the diff before deploying.
-- `make deploy`: Lint, test, and deploy. Prompts for changeset confirmation.
+- `make deploy`: Build, lint, test, and deploy. Prompts for changeset
+  confirmation, and refuses to run on a dirty working tree so the deployed code
+  always matches a commit. `make deploy ALLOW_DIRTY=1` overrides that and records
+  the build stamp as `<sha>-dirty`.
 - `make deploy DRY_RUN=true`: Deploy with Sensaphone writes disabled.
 - `make test`: Unit tests plus integration smoke tests (integration self-skips
   without Docker/SAM).
