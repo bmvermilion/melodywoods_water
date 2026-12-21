@@ -20,7 +20,9 @@ Autonomous management of the main 88k storage tank.
   - There is deliberately **no low-level override**. A falling level does not
     mean water is needed: during a burst pipe or an isolation between the TP and
     the 88k the level drops while the pump must stay off.
-- **Monitoring**: Hourly check at 5 minutes past the hour.
+- **Monitoring**: Hourly check at 5 minutes past the hour. The relay is only
+  written when the output actually has to change, so a 10-hour fill is one write
+  rather than one per hourly run.
 - **Offline safety**: If the Treatment Plant or 88kTank sentinel is offline the
   handler refuses to actuate; a running pump is commanded off when the tank is
   offline or its level reading is not a positive depth. A live `A/C Pwr` below
@@ -80,7 +82,10 @@ Run these from the repo root:
 - `make build`: Lint and build the app with the vendored layer.
 - `make sync-layer`: Copy the library from `../pysensaphone` into the vendored
   layer. Review and commit the diff before deploying.
-- `make deploy`: Lint, test, and deploy. Prompts for changeset confirmation.
+- `make deploy`: Build, lint, test, and deploy. Prompts for changeset
+  confirmation, and refuses to run on a dirty working tree so the deployed code
+  always matches a commit. `make deploy ALLOW_DIRTY=1` overrides that and records
+  the build stamp as `<sha>-dirty`.
 - `make deploy DRY_RUN=true`: Deploy with Sensaphone writes disabled.
 - `make test`: Unit tests plus integration smoke tests (integration self-skips
   without Docker/SAM).
@@ -88,6 +93,10 @@ Run these from the repo root:
 - `make verify-ses`: Deliver the fixtures in `events/email_ses_*.eml` through
   the real SES path (S3 upload + SES-shaped invoke), with `SUPPLY_INVOKE=false`
   temporarily set on the email function so no pump is touched.
+- `make verify-deploy`: Prove the deployed stack matches this checkout -- the
+  `BUILD_STAMP` git revision on every function, the newest layer version, and
+  the `DRY_RUN` / `SUPPLY_INVOKE` flags. `make deploy` records the stamp (with a
+  `-dirty` suffix if the tree was not clean).
 - `make logs-supply`: Tail live logs for the supply function.
 - `make clean`: Remove build artifacts and `__pycache__` directories.
 

@@ -1,7 +1,5 @@
 from pysensaphone import sensaphone_auth, get_sensaphone, set_sensaphone, water_logic
-import json
 import logging
-import datetime
 
 # quiet boto3 message
 logging.getLogger("boto3").setLevel(logging.WARNING)

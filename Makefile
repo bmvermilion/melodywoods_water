@@ -1,6 +1,6 @@
 # Makefile for Melody Woods Water Automation
 
-.PHONY: build deploy test test-unit test-integration lint check-layer strip-local-binaries sync-layer dry-run verify-ses logs-supply logs-tank logs-email clean
+.PHONY: build deploy test test-unit test-integration lint check-git check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy logs-supply logs-tank logs-email clean
 
 # Default AWS Profile and Stack Name
 PROFILE ?= melody
@@ -10,6 +10,7 @@ STACK_NAME ?= melody-woods-water
 VENV ?= $(firstword $(wildcard .venv ../.venv))
 PYTHON ?= $(if $(VENV),$(VENV)/bin/python3,python3)
 SAM ?= $(if $(VENV),$(VENV)/bin/sam,sam)
+CFN_LINT ?= $(if $(VENV),$(VENV)/bin/cfn-lint,cfn-lint)
 
 # Sibling checkout of the library used by sync-layer. When absent (CI or a
 # standalone clone) the vendored layer is used as-is.
@@ -21,10 +22,34 @@ SKIP_INTEGRATION ?= 0
 # Set DRY_RUN=true to deploy with Sensaphone writes disabled.
 DRY_RUN ?= false
 
+# Set ALLOW_DIRTY=1 to deploy a tree that is not committed (the stamp is then
+# recorded with a -dirty suffix instead of being caught by check-git).
+ALLOW_DIRTY ?= 0
+
+# Recorded in BUILD_STAMP so 'make verify-deploy' can prove what is running.
+# The -dirty suffix means the deployed code is not exactly any commit.
+BUILD_STAMP ?= $(shell git rev-parse --short HEAD 2>/dev/null)$(shell \
+	test -z "$$(git status --porcelain 2>/dev/null)" || echo -dirty)
+
 # Fail fast on syntax errors before anything reaches AWS.
 lint:
 	@echo "Byte-compiling Lambda handlers and the vendored layer..."
 	$(PYTHON) -m compileall -q supply 88k_tank email scripts layers/pysensaphone/python/pysensaphone
+	@echo "Linting the SAM template..."
+	$(CFN_LINT) template.yaml
+
+# The build is taken from the working tree, so uncommitted changes would ship
+# without any commit recording what ran. Refuse unless explicitly overridden.
+check-git:
+	@if [ -n "$$(git status --porcelain)" ]; then \
+		if [ "$(ALLOW_DIRTY)" = "1" ]; then \
+			echo "WARNING: deploying a dirty tree (ALLOW_DIRTY=1), stamp $(BUILD_STAMP)"; \
+		else \
+			echo "ERROR: working tree is not clean; commit or stash first, or set ALLOW_DIRTY=1:"; \
+			git status --short; \
+			exit 1; \
+		fi; \
+	fi
 
 # The layer needs the encrypted credential blob at runtime. It is not committed,
 # so fail loudly instead of deploying a layer that cannot decrypt credentials.
@@ -55,9 +80,12 @@ build: lint check-layer strip-local-binaries
 	@echo "Building with SAM (using container)..."
 	$(SAM) build --use-container
 
-deploy: check-layer strip-local-binaries test
-	@echo "Deploying to AWS using profile: $(PROFILE)..."
-	$(SAM) deploy --profile $(PROFILE) --parameter-overrides DryRun=$(DRY_RUN)
+# Build first: 'sam deploy' ships whatever is in .aws-sam/build, so a stale
+# build directory would silently deploy old handler code and an old template.
+deploy: check-git build test
+	@echo "Deploying to AWS using profile: $(PROFILE) (stamp $(BUILD_STAMP))..."
+	$(SAM) deploy --profile $(PROFILE) --parameter-overrides \
+		DryRun=$(DRY_RUN) BuildStamp=$(BUILD_STAMP)
 
 test: lint test-unit test-integration
 
@@ -91,6 +119,13 @@ verify-ses:
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_chlorine_low.eml --expect off --profile $(PROFILE) && \
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_off.eml --expect off --profile $(PROFILE) && \
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_restored.eml --expect on --profile $(PROFILE)
+
+# Proves the deployed functions match this checkout: BUILD_STAMP, layer version,
+# and the DRY_RUN / SUPPLY_INVOKE flags. Catches a stale .aws-sam build, a
+# deploy from the wrong branch, or a hand-run 'sam deploy'.
+verify-deploy:
+	@echo "Checking the deployed stack against this checkout..."
+	$(PYTHON) scripts/verify_deploy.py --profile $(PROFILE) --expect-dry-run $(DRY_RUN)
 
 logs-supply:
 	$(SAM) logs -n supply --stack-name $(STACK_NAME) --profile $(PROFILE) --tail

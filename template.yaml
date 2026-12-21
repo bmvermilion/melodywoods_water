@@ -6,6 +6,14 @@ Description: >
   SAM Template for melody-woods-water
 
 Parameters:
+  BuildStamp:
+    Type: String
+    Description: >-
+      Source revision this stack was deployed from (git short SHA, with a
+      '-dirty' suffix when the tree was not clean). Recorded in BUILD_STAMP on
+      every function so 'make verify-deploy' can prove what is running matches
+      what was built.
+    Default: "unknown"
   KmsKeyId:
     Type: String
     Description: >-
@@ -30,6 +38,7 @@ Globals:
     Environment:
       Variables:
         DRY_RUN: !Ref DryRun
+        BUILD_STAMP: !Ref BuildStamp
         SENSAPHONE_CACHE_PARAMETER: /sensaphone/session
         SENSAPHONE_USERNAME: controls@melodywoodscontrols.awsapps.com
 

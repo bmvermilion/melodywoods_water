@@ -16,9 +16,9 @@ logger.setLevel(logging.INFO)
 def describe_event(event):
     """Identifies the inbound channel and Sensaphone message id.
 
-    SES writes the raw message to S3 under the SES message id and then invokes
-    this function; WorkMail invokes it with its own message id. Both channels
-    are active, so the channel is logged to keep duplicate deliveries visible.
+    SES writes the raw message to S3 under its message id; WorkMail invokes with
+    its own. Both are live, so the channel is logged to keep double delivery
+    visible.
     """
     records = event.get('Records') or []
     if records and records[0].get('eventSource') == 'aws:ses':
@@ -61,7 +61,18 @@ def get_email_body(event):
     else:
         body = parsed_msg.get_payload(decode=True)
 
-    return body.decode('UTF-8')
+    if not body:
+        logger.warning("Email has no text/plain body (messageId=%s)", message_id)
+        return None
+
+    try:
+        return body.decode('UTF-8')
+    except UnicodeDecodeError:
+        # Sensaphone alerts are ASCII. Anything else is not a message we can
+        # read, so fail closed with a 400 rather than parsing replacement
+        # characters into a decision.
+        logger.warning("Email body is not valid UTF-8 (messageId=%s)", message_id)
+        return None
 
 def supply_forwarding_enabled():
     """Whether parsed alerts should be forwarded to the supply function.
