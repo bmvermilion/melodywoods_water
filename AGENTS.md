@@ -35,6 +35,7 @@ A `pysensaphone` checkout sitting next to this repo (default `../pysensaphone`) 
     - [x] Disable the `WorkmailAction` receipt rule (out-of-band, 2026-12-21, before deploying the template change). Re-enable with `aws ses update-receipt-rule` if a revert is ever needed.
     - [ ] Delete the WorkMail organization once nothing writes to the mailbox.
     - The handler keeps its WorkMail branch on purpose, so reverting is just restoring the permission and the rule.
+    - **The invoke permission existed in two places.** `PermissionToCallLambdaAbove` came from `template.yaml` (removed by PR #5). A second, hand-added resource-policy statement `AllowWorkMail` (`Principal: workmail.<region>.amazonaws.com`, `Condition: ArnLike AWS:SourceArn ...organization/*`) was created by the WorkMail console integration and was not managed by the template; `sam deploy` left it in place. It was removed manually on 2026-12-21 with `aws lambda remove-permission --statement-id AllowWorkMail`. After that the email function's only resource policy is SES — check with `aws lambda get-policy --function-name <email>`. Restore it, if ever needed, with `aws lambda add-permission --statement-id AllowWorkMail --principal workmail.<region>.amazonaws.com --action lambda:InvokeFunction --source-arn 'arn:aws:workmail:<region>:<account>:organization/*'`.
 
 ### Inbound Email Findings (verified 2026-12-16)
 The SES receipt rule set `INBOUND_MAIL` is active and held **two enabled rules that both fired on the same mail**:
