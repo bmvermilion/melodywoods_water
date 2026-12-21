@@ -144,14 +144,20 @@ def email_plumbing():
         return ['canary is misconfigured: EMAIL_FUNCTION_ARN / EMAIL_BUCKET unset']
 
     ses = boto3.client('ses')
-    active = ses.describe_active_receipt_rule_set().get('Metadata', {}).get('Name')
+    try:
+        active = ses.describe_active_receipt_rule_set().get('Metadata', {}).get('Name')
+        rules = ses.describe_receipt_rule_set(RuleSetName=active).get('Rules', []) if active else []
+    except Exception as exc:
+        # A missing permission is a canary failure, not an unhandled exception:
+        # report it through CanarySuccess so the message is actionable.
+        logger.error("Cannot read SES receipt rules: %s", exc)
+        return [f"cannot read SES receipt rules: {exc}"]
     if not active:
         return ['no active SES receipt rule set']
 
-    rules = ses.describe_receipt_rule_set(RuleSetName=active).get('Rules', [])
     try:
         policy = boto3.client('s3').get_bucket_policy(Bucket=bucket)['Policy']
-    except Exception as exc:  # NoSuchBucketPolicy or missing permission
+    except Exception as exc:  # NoSuchBucketPolicy, or a missing permission
         logger.warning("Cannot read bucket policy for %s: %s", bucket, exc)
         policy = ''
 
