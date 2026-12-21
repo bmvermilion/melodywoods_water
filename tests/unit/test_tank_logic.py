@@ -197,15 +197,27 @@ class TestOfflineSentinelGuards(unittest.TestCase):
         self.assertEqual(result['statusCode'], 503)
         self.assertIn('TreatmentPlant offline', result['body']['msg'])
 
-    def test_low_ac_voltage_shuts_off_despite_power_on(self):
-        """A/C Pwr near zero means the tank is on battery: shut the 5hp off."""
-        result, mock_set = self._run(
-            {'pump': '', 'reason': 'Hourly'},
-            level='22.0 Ft', ac='12.5')
+    def test_low_ac_does_not_stop_the_pump(self):
+        """The 88k runs on battery/UPS: a live level is trustworthy without AC."""
+        with patch.object(tank_app.water_logic, 'get_pacific_time') as mock_time:
+            mock_time.return_value = datetime(
+                2026, 12, 20, 22, 5, tzinfo=dateutil.tz.gettz('US/Pacific'))
+            result, mock_set = self._run(
+                {'pump': '', 'reason': 'Hourly'},
+                power_value='Off', level='22.0 Ft', ac='12.5', pump='off')
 
-        mock_set.assert_called_once_with(unittest.mock.ANY, 200, 10, 0)
-        self.assertEqual(result['statusCode'], 503)
-        self.assertIn('AC 12.5', result['body']['msg'])
+        mock_set.assert_called_once_with(unittest.mock.ANY, 200, 10, 1)
+        self.assertEqual(result['statusCode'], 200)
+
+    def test_low_ac_is_logged(self):
+        with patch('app.water_logic.get_pacific_time') as mock_time, \
+             self.assertLogs(level='WARNING') as logs:
+            mock_time.return_value = datetime(
+                2026, 12, 20, 22, 5, tzinfo=dateutil.tz.gettz('US/Pacific'))
+            self._run({'pump': '', 'reason': 'Hourly'},
+                      power_value='Off', level='22.0 Ft', ac='12.5', pump='off')
+
+        self.assertIn('88kTank reports no utility power', '\n'.join(logs.output))
 
     def test_healthy_tank_still_turns_on(self):
         """The guards must not block normal operation."""
