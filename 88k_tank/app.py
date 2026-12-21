@@ -21,12 +21,22 @@ def parse_voltage(value):
         return None
 
 
-def set_pump_output(creds, device_id, zone_id, value, reason):
-    """Writes the 88k Pump relay, honouring DRY_RUN.
+def set_pump_output(creds, device_id, zone_id, value, reason, current_value=None):
+    """Writes the 88k Pump relay, skipping no-op writes and honouring DRY_RUN.
+
+    The hourly run re-evaluates the night window every hour, so without the
+    "already in the desired state" check the relay is rewritten each hour while
+    the pump is already running (and again after a high-limit shutoff).
+    supply.change_pump() short-circuits the same way.
 
     A dry-run deployment promises no Sensaphone writes at all -- safety paths
     included -- so the intent is logged and a synthetic success is returned.
     """
+    desired = 'on' if value else 'off'
+    if str(current_value or '').strip().lower() == desired:
+        logger.info(f"Output already {desired}; skipping write ({reason})")
+        return {'result': {'success': True}, 'skipped': True}
+
     if water_logic.DRY_RUN:
         logger.info(f"DRY RUN: Would have set Device {device_id} Zone {zone_id} "
                     f"to {value} ({reason})")
@@ -100,7 +110,8 @@ def lambda_handler(event, context):
         msg = f'{blocked}. Refusing to run the 5hp pump; inspect and operate manually.'
         logger.critical(msg)
         if str(pump_zone['value']).lower() == 'on':
-            data = set_pump_output(creds, device_id, zone_id, 0, 'no trustworthy level')
+            data = set_pump_output(creds, device_id, zone_id, 0,
+                                   'no trustworthy level', pump_zone['value'])
             msg += ' Pump was running; requested OFF.'
         return water_logic.format_lambda_result(503, "88k Pump Control", msg, data, devices, event)
 
@@ -145,14 +156,14 @@ def lambda_handler(event, context):
     status_code = 200
 
     if tp_power == "On" and tank_power == "On" and tank_has_ac and pump_value is not None:
-        data = set_pump_output(creds, device_id, zone_id, pump_value, msg)
+        data = set_pump_output(creds, device_id, zone_id, pump_value, msg, pump_zone['value'])
         if not data['result']['success']:
             status_code = data['result']['code']
     elif tp_power == "Off" or tank_power == "Off" or not tank_has_ac:
         ac_desc = f'{tank_ac} V' if tank_ac is not None else 'unknown'
         msg = (f'Power Out - TP {tp_power} - 88k {tank_power} - AC {ac_desc}. '
                f'Shutting off for safety.')
-        data = set_pump_output(creds, device_id, zone_id, 0, 'power out')
+        data = set_pump_output(creds, device_id, zone_id, 0, 'power out', pump_zone['value'])
         status_code = 503
 
     return water_logic.format_lambda_result(status_code, "88k Pump Control", msg, data, devices, event)

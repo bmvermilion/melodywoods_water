@@ -20,7 +20,9 @@ Autonomous management of the main 88k storage tank.
   - There is deliberately **no low-level override**. A falling level does not
     mean water is needed: during a burst pipe or an isolation between the TP and
     the 88k the level drops while the pump must stay off.
-- **Monitoring**: Hourly check at 5 minutes past the hour.
+- **Monitoring**: Hourly check at 5 minutes past the hour. The relay is only
+  written when the output actually has to change, so a 10-hour fill is one write
+  rather than one per hourly run.
 - **Offline safety**: If the Treatment Plant or 88kTank sentinel is offline the
   handler refuses to actuate; a running pump is commanded off when the tank is
   offline or its level reading is not a positive depth. A live `A/C Pwr` below

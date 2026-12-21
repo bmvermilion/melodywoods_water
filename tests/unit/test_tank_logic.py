@@ -259,6 +259,47 @@ class TestNightFillCatchUp(unittest.TestCase):
         mock_set.assert_not_called()
 
 
+class TestNoOpWrites(unittest.TestCase):
+    """The hourly run re-decides the same thing; do not rewrite the relay."""
+
+    def _run(self, event, hour, level, pump):
+        with patch('app.water_logic.get_ssm_param') as mock_ssm, \
+             patch('app.sensaphone_auth.check_valid_session'), \
+             patch('app.get_sensaphone.system_status') as mock_status, \
+             patch('app.set_sensaphone.change_device_output') as mock_set, \
+             patch.object(tank_app.water_logic, 'DRY_RUN', False), \
+             patch.object(tank_app.water_logic, 'get_pacific_time') as mock_time:
+            mock_ssm.side_effect = lambda Name, default_value=None: '23.3' \
+                if Name == 'shutoff_level_88k' else '22.8'
+            mock_status.return_value = _status(level=f'{level} Ft', pump=pump)
+            mock_set.return_value = {'result': {'success': True}}
+            mock_time.return_value = datetime(2026, 12, 20, hour, 5,
+                                              tzinfo=dateutil.tz.gettz('US/Pacific'))
+            result = tank_app.lambda_handler(event, None)
+        return result, mock_set
+
+    def test_night_fill_skips_write_when_already_running(self):
+        result, mock_set = self._run({'pump': '', 'reason': 'Hourly'}, 22, 21.5, 'On')
+
+        mock_set.assert_not_called()
+        self.assertEqual(result['statusCode'], 200)
+
+    def test_9pm_skips_write_when_already_running(self):
+        _result, mock_set = self._run({'pump': 'on', 'reason': '9PM'}, 21, 21.5, 'On')
+
+        mock_set.assert_not_called()
+
+    def test_high_limit_skips_write_when_already_stopped(self):
+        _result, mock_set = self._run({'pump': '', 'reason': 'Hourly'}, 14, 23.6, 'Off')
+
+        mock_set.assert_not_called()
+
+    def test_still_writes_when_state_differs(self):
+        _result, mock_set = self._run({'pump': '', 'reason': 'Hourly'}, 22, 21.5, 'Off')
+
+        mock_set.assert_called_once_with(unittest.mock.ANY, 200, 10, 1)
+
+
 class TestParseTankLevelInLayer(unittest.TestCase):
     """The tank handler gates on level <= 0, so the sign must survive parsing."""
 
