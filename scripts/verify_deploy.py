@@ -20,7 +20,7 @@ import sys
 
 import boto3
 
-FUNCTIONS = ("email", "supply", "tank88k")
+FUNCTIONS = ("email", "supply", "tank88k", "healthcheck")
 LAYER_NAME = "pysensaphone-lib"
 ALERT_TOPIC_NAME = "melody-woods-alerts"
 

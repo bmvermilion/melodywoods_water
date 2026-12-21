@@ -181,6 +181,43 @@ Resources:
       Principal: ses.amazonaws.com
       SourceAccount: !Ref AWS::AccountId
 
+  # Canary. Verifies the automation can still read Sensaphone and still
+  # understands an alert. Device power/online state is ignored on purpose:
+  # Sensaphone already alarms that, and the handlers deal with it.
+  healthcheck:
+    Type: 'AWS::Serverless::Function'
+    Properties:
+      CodeUri: healthcheck/
+      Handler: app.lambda_handler
+      Description: 'Canary: Sensaphone access and alert parsing'
+      Policies:
+        - SSMParameterReadPolicy:
+            ParameterName: "*"
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ssm:PutParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sensaphone/session"
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+              Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/${KmsKeyId}"
+            - Effect: Allow
+              Action:
+                - cloudwatch:PutMetricData
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  cloudwatch:namespace: MelodyWoodsHealth
+      Events:
+        Canary:
+          Type: Schedule
+          Properties:
+            Name: healthcheck-hourly
+            Description: "Canary - Sensaphone API and alert parsing"
+            Schedule: cron(20 * * * ? *)
+            Input: '{}'
+
   # ---------------------------------------------------------------------------
   # Monitoring. Everything here is in the template on purpose: the SES receipt
   # rules proved how easily an out-of-band setting drifts and stops working
@@ -311,8 +348,19 @@ Resources:
             Period: 300
             Stat: Sum
           ReturnData: false
+        - Id: canary
+          MetricStat:
+            Metric:
+              Namespace: AWS/Events
+              MetricName: FailedInvocations
+              Dimensions:
+                - Name: RuleName
+                  Value: healthcheck-hourly
+            Period: 300
+            Stat: Sum
+          ReturnData: false
         - Id: total
-          Expression: well3+hourly+ninepm
+          Expression: well3+hourly+ninepm+canary
           Label: Failed schedule invocations
       EvaluationPeriods: 1
       Threshold: 1
@@ -470,6 +518,26 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions:
+        - !Ref AlertTopic
+
+  CanaryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-canary-failing"
+      AlarmDescription: >-
+        The automation can no longer read Sensaphone or parse its alerts. Alerts
+        may be arriving and being dropped silently. Check 'make logs-canary'.
+      Namespace: MelodyWoodsHealth
+      MetricName: CanarySuccess
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
         - !Ref AlertTopic
 
 Outputs:
