@@ -235,8 +235,8 @@ Resources:
             # Read-only checks that the alert plumbing still points here.
             - Effect: Allow
               Action:
+                - ses:DescribeActiveReceiptRuleSet
                 - ses:DescribeReceiptRuleSet
-                - ses:ListReceiptRuleSets
               Resource: "*"
             - Effect: Allow
               Action:
