@@ -18,6 +18,11 @@ if os.path.isdir(LAYER_DIR):
 
 import app as supply_app
 
+# Do not inherit DRY_RUN from the environment: `make deploy DRY_RUN=true` exports
+# it to every recipe, including this one, and the handler then correctly skips the
+# write that these tests assert. Tests that want dry run patch it explicitly.
+supply_app.water_logic.DRY_RUN = False
+
 
 def tp_device(chlorine='28.466 Gal', online=True, power='On'):
     """TreatmentPlant, trimmed to the zones this code reads.
