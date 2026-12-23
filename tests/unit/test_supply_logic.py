@@ -524,6 +524,42 @@ class TestAlertOutsideWindow(unittest.TestCase):
 
         mock_metric.assert_not_called()
 
+class TestAuditSummary(unittest.TestCase):
+    """The summary is the audit line for a run that changed nothing."""
+
+    def test_skipped_change_still_reports_the_request(self):
+        event = {'sentinel_name': 'Well#3', 'pump_name': '#3 Well Pump',
+                 'pump': 'off', 'reason': {'type': 'email_alarm'}}
+        with patch('app.water_logic.get_ssm_param', return_value='21:00'), \
+             patch('app.sensaphone_auth.with_session',
+                   side_effect=lambda call, *a, **k: call({}, *a, **k)), \
+             patch('app.get_sensaphone.system_status',
+                   return_value=[tp_device(), well3_device('off')]), \
+             patch('app.set_sensaphone.change_device_output') as mock_set:
+            result = supply_app.lambda_handler(event, None)
+
+        mock_set.assert_not_called()          # already off
+        self.assertEqual(result['body']['summary'], 'Well#3 - #3 Well Pump Change - off')
+
+    def test_no_decision_reports_none(self):
+        """Outside both windows the run decided nothing, and says so."""
+        event = {'sentinel_name': 'Well#3', 'pump_name': '#3 Well Pump',
+                 'pump': '', 'reason': {'type': 'well3'}}
+        with patch('app.water_logic.get_ssm_param',
+                   side_effect=lambda n, default_value=None: '21:00' if '_on' in n else '10:00'), \
+             patch('app.water_logic.get_pacific_time',
+                   return_value=datetime(2024, 11, 15, 15, 0,
+                                         tzinfo=dateutil.tz.gettz('US/Pacific'))), \
+             patch('app.sensaphone_auth.with_session',
+                   side_effect=lambda call, *a, **k: call({}, *a, **k)), \
+             patch('app.get_sensaphone.system_status',
+                   return_value=[tp_device(), well3_device('off')]), \
+             patch('app.set_sensaphone.change_device_output'):
+            result = supply_app.lambda_handler(event, None)
+
+        self.assertEqual(result['body']['summary'], 'Well#3 - #3 Well Pump Change - none')
+
+
 if __name__ == '__main__':
     unittest.main()
 

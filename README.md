@@ -163,7 +163,7 @@ until it is clicked the topic delivers nothing and every alarm is silent.
 
 | alarm | fires when | what it means |
 |---|---|---|
-| `handler-errors` | any handler raises in 5 min | unhandled exception (the November `KeyError` would have caught) |
+| `handler-errors` | `supply`, `tank88k` or `email` raises in 5 min | unhandled exception (the November `KeyError` would have caught). The canary is not in this alarm: its crashes are covered by `canary-failing` |
 | `schedule-failures` | EventBridge fails to invoke | the automation is not being triggered at all |
 | `supply-not-running` | < 2 runs in an hour | the 15-minute timer stopped |
 | `tank88k-not-running` | < 1 run in an hour | the hourly check and 9 PM fill stopped |

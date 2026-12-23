@@ -65,7 +65,9 @@ def change_pump(event, device_id, zone_id, power, current_pump_value, requested_
     lookup.
     """
     data = None
-    event['pump'] = None
+    # Record what was asked for before any early return: the summary is the audit
+    # line, and "Change - None" for a skipped change hides the request.
+    event['pump'] = requested_pump_value
     turning_on = requested_pump_value.lower() == 'on'
 
     if requested_pump_value.lower() == str(current_pump_value).lower():
@@ -98,7 +100,6 @@ def change_pump(event, device_id, zone_id, power, current_pump_value, requested_
         data = sensaphone_auth.with_session(
             set_sensaphone.change_device_output, device_id, zone_id, pump_value)
 
-    event['pump'] = requested_pump_value
     return 200, 'Success', data
 
 def lambda_handler(event, context):
@@ -182,5 +183,6 @@ def lambda_handler(event, context):
             status_code, msg, pdata = change_pump(event, device_id, zone_id, power, current_pump_value, 'off', device_online=device_online)
 
     # Result Formatting
-    summary = f"{event['sentinel_name']} - {event['pump_name']} Change - {event.get('pump', 'None')}"
+    summary = (f"{event['sentinel_name']} - {event['pump_name']} "
+               f"Change - {event.get('pump') or 'none'}")
     return water_logic.format_lambda_result(status_code, summary, msg, pdata, devices, event)
