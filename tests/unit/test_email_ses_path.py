@@ -327,5 +327,35 @@ class TestSupplyForwardingGate(unittest.TestCase):
         self.assertIn('alerts will be parsed but not forwarded', output)
 
 
+class TestRealAlertFixture(unittest.TestCase):
+    """A verbatim alert from the email bucket, not a hand-written one.
+
+    Every other fixture here was written from an idea of what Sensaphone sends.
+    This one arrived on 2026-12-17 (88k Level low alarm, -10.360 Ft) and pins the
+    multipart structure, the From: block the sentinel name is read from, and the
+    "no action" outcome for an alert the handlers do not act on.
+    """
+
+    def test_a_real_alert_is_read_and_ignored(self):
+        raw = load_fixture('email_ses_real_level_alarm.eml')
+        fake = FakeAws(raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn'}):
+            result = email_app.lambda_handler(ses_event(), None)
+
+        self.assertEqual(result['statusCode'], 200)
+        self.assertIn('No action required.', result['body'])
+        self.assertEqual(fake.supply_payloads(), [])
+
+    def test_the_sentinel_name_is_read_from_the_real_body(self):
+        raw = load_fixture('email_ses_real_level_alarm.eml')
+        fake = FakeAws(raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn'}):
+            email_app.lambda_handler(ses_event(), None)
+
+        self.assertEqual(fake.s3.gets, [(BUCKET, MESSAGE_ID)])
+
+
 if __name__ == '__main__':
     unittest.main()

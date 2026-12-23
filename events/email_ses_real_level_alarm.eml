@@ -1,0 +1,62 @@
+Return-Path: <alerts@sensaphone.net>
+Received: from sensa-mail-3.sensaphone.net (sensa-mail-3.sensaphone.net [140.150.216.181])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id a1kc6dbihd5naos7q782men72vr6golkcqn3o0g1
+ for controls@melodywoodscontrols.awsapps.com;
+ Thu, 17 Dec 2026 17:47:29 +0000 (UTC)
+Received-SPF: pass (spfCheck: domain of sensaphone.net designates 140.150.216.181 as permitted sender) client-ip=140.150.216.181; envelope-from=alerts@sensaphone.net; helo=sensa-mail-3.sensaphone.net;
+Authentication-Results: amazonses.com;
+ spf=pass (spfCheck: domain of sensaphone.net designates 140.150.216.181 as permitted sender) client-ip=140.150.216.181; envelope-from=alerts@sensaphone.net; helo=sensa-mail-3.sensaphone.net;
+ dkim=pass header.i=@sensaphone.net;
+ dmarc=pass header.from=sensaphone.net;
+X-SES-RECEIPT: AEFBQUFBQUFBQUFIK2JZQjhla1A4eTlFQ2x5TTNtVDVKRWwyZFJJblA4RGltOVJDTXdZSjMyV2lUVkJIVmhhMXZlOHRvSUxGdjdtS0h2RlJtTU1qSkNKTVZuQXpVTTNKdDliZDNXaTh4d0JlWVJhNVZ2Q2wrYVFFZXBsL21BbTFHYmRhNjZTbHBaVkljUnVieGpTampPYXpLRTFSZ3NWaklsQzlMZUxPdkxTZStkbGF1Q1grd2pWSXdDQWJXMTBkMWsrajN6UTM2d25ORjVNY2w3TWRWSmt4OUZtdVVpbFE4ZFhTMXVCT25LMExXU21oS3l4VDJCVjBIZmc2QXNLWTFHeVZRMDhCZUs4ampocGVyNGtyajR6aW1TbDBMREZsRmZ6OElHRXVHR0tXdUx5V01tQTFyUGc9PQ==
+X-SES-DKIM-SIGNATURE: a=rsa-sha256; q=dns/txt; b=N996rVQctFePWagsNn/FbHOf3k1QEexCiUhPcz883sdf5dPo12a0Sy30GDsAC1SC11gkOk5GE7ZX/YkfwpMc2kb5k+4x1n2tZwWPQKKujoNcdYOyxtGlbDX/Awk6Pv3I55IDPljgvYUEzvwvnOb7ex5TB/+/kAybYLGOzyxomHk=; c=relaxed/simple; s=224i4yxa5dv7c2xz3womw6peuasteono; d=amazonses.com; t=1797529650; v=1; bh=bqbFM2aePdBuK7mxxQkzClSCcIh21404mx+gBEEYnHs=; h=From:To:Cc:Bcc:Subject:Date:Message-ID:MIME-Version:Content-Type:X-SES-RECEIPT;
+Received: from sensa-mailer-2.sensaphone.net (localhost [127.0.0.1])
+	by sensa-mailer-2.sensaphone.net (Postfix) with ESMTP id 377E5C06F8
+	for <controls@melodywoodscontrols.awsapps.com>; Thu, 17 Dec 2026 12:47:29 -0500 (EST)
+Received: from sensa-mailer-2.sensaphone.net ([127.0.0.1]) by sensa-mailer-2.sensaphone.net with ESMTP ; Thu, 17 Dec 2026 12:47:29 -0500
+Received: from SENSA-NETAPP3 (vm3.sensaphone.net [140.150.216.68])
+	(Authenticated sender: alerts@sensaphone.net)
+	by sensa-mailer-2.sensaphone.net (Postfix) with ESMTPSA id 07911C03F8
+	for <controls@melodywoodscontrols.awsapps.com>; Thu, 17 Dec 2026 12:47:28 -0500 (EST)
+DKIM-Signature: v=1; a=rsa-sha256; c=simple/simple; d=sensaphone.net;
+	s=selector2; t=1797529649;
+	bh=bqbFM2aePdBuK7mxxQkzClSCcIh21404mx+gBEEYnHs=;
+	h=Date:From:To:Subject:From;
+	b=SBuGfCaqVYGcFoplNfq8Cj4q/AQ+MUXPxgqPjPcO+tacSYv2dgVPM+OYW+gMEqxis
+	 1OYB3j4B5woru6Nk3PwGiecvVMh3jD0PIlNF3Eay8ZG0wZyypfPYwdcsuFgO7FqD+4
+	 Z9LEo8yPReXLiSckFQfjpOu3bCAR51xOfnQMahoLktjCxcHRoCQ+Il77C3K/FiXTDs
+	 26AkEYWbbKE0rnbyPLcVORNwrn3DfsaNkcOGY6AwS6XoXA2VGeJGYTkXBYdkfjPE6o
+	 dTVXewUBiXmOfzNylX/M9FdhXIFV0XLXuKTxwNTPXLCGLDbbxfqnzjVa36vwGE32E/
+	 DCgxOSBtuKwTA==
+Date: Thu, 17 Dec 2026 12:47:28 -0500 (EST)
+From: "Sensaphone" <alerts@sensaphone.net>
+MIME-Version: 1.0
+Content-type: multipart/alternative; boundary="----=_Part_390E5379_729C_46AB_B427_79BBBA24D9D4"
+To: "Controls Melody Woods" <controls@melodywoodscontrols.awsapps.com>
+Subject: Zone Alarm
+Message-Id: <20261217174729.377E5C06F8@sensa-mailer-2.sensaphone.net>
+
+
+------=_Part_390E5379_729C_46AB_B427_79BBBA24D9D4
+Content-type: text/plain; charset=utf-8
+
+From:
+88kTank
+Peacock Xmas Tree Farm
+17950 Mountain Charlie Rd
+Los Gatos, California 95033
+
+Low level alarm detected on Zone 1: 88k Level. Alarm occurred on 12/17/2026 09:46:16 PST. It is now -10.360 Ft. Level crossed limit of 17.0.
+------=_Part_390E5379_729C_46AB_B427_79BBBA24D9D4
+Content-type: text/html; charset=utf-8
+
+<!DOCTYPE html>
+<html>
+<head>
+</head>
+<body>
+From:<br>88kTank<br>Peacock Xmas Tree Farm<br>17950 Mountain Charlie Rd<br>Los Gatos, California 95033<br><br>Low level alarm detected on Zone 1: 88k Level. Alarm occurred on 12/17/2026 09:46:16 PST. It is now -10.360 Ft. Level crossed limit of 17.0.<br>
+</body>
+</html>
+
+------=_Part_390E5379_729C_46AB_B427_79BBBA24D9D4--
