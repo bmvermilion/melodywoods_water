@@ -127,11 +127,14 @@ dry-run:
 # + SES-shaped invoke). Pauses forwarding (SUPPLY_INVOKE=false) on the email
 # function for the duration, so no pump is touched and no dry-run deploy of the
 # scheduled handlers is needed.
+# The last fixture is a verbatim alert from the bucket (2026-12-17), so this
+# exercises the real multipart body rather than hand-written text.
 verify-ses:
 	@echo "Verifying the SES inbound path (pauses alert forwarding)..."
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_chlorine_low.eml --expect off --profile $(PROFILE) && \
 	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_off.eml --expect off --profile $(PROFILE) && \
-	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_restored.eml --expect on --profile $(PROFILE)
+	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_power_restored.eml --expect on --profile $(PROFILE) && \
+	$(PYTHON) scripts/verify_ses_path.py --fixture events/email_ses_real_level_alarm.eml --expect none --profile $(PROFILE)
 
 log-retention:
 	@echo "Applying $(LOG_RETENTION_DAYS)-day CloudWatch log retention..."
