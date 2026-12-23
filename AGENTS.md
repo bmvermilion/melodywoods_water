@@ -22,7 +22,7 @@ A `pysensaphone` checkout sitting next to this repo (default `../pysensaphone`) 
 - [x] **Lambda Layers**: Moved the library into a shared Layer to avoid bundling `.tar.gz` in every folder.
 - [~] **Configuration**: Timers and tank thresholds come from SSM; device and zone names still live in the handlers. `DRY_RUN` and `SENSAPHONE_USERNAME` are environment variables.
 - [x] **Shared Utilities**: Centralized timezone handling and scheduling logic.
-- [x] **Inbound email channels**: Both SES and WorkMail invoke the handler; `email/app.py` logs `channel=` and `messageId=` on every invocation and reports them in the final result line.
+- [x] **Inbound email channel**: SES only. The handler logs the Sensaphone `messageId` on every invocation and refuses a non-SES event with a 400. WorkMail code and references are gone (see the history note below).
 - [x] **Spring pump**: Timer control remains available (`spring_*`), but it is not scheduled and email/power alerts intentionally do not trigger it. The `Spring Pump` relay lives on the **TreatmentPlant** sentinel, not on a device named `spring`, so an event must carry `sentinel_name: TreatmentPlant` to resolve.
 - [x] **Well #5 is monitored, not controlled**: its sentinel has no output zone (meters, level, pump current, temperature only), so `well5-timer` is disabled and enabling it would only log a 404. Recorded so the disabled schedule is not mistaken for something that works.
 
@@ -35,7 +35,8 @@ A `pysensaphone` checkout sitting next to this repo (default `../pysensaphone`) 
     - [x] Retire WorkMail: the invoke permission and the `workmailmessageflow` policy are gone from `template.yaml`.
     - [x] Disable the `WorkmailAction` receipt rule (out-of-band, 2026-12-21, before deploying the template change). Re-enable with `aws ses update-receipt-rule` if a revert is ever needed.
     - [ ] Delete the WorkMail organization once nothing writes to the mailbox.
-    - The handler keeps its WorkMail branch on purpose, so reverting is just restoring the permission and the rule.
+    - The handler's WorkMail branch was **deleted** (2026-12-22), not kept: by then it could not run (rule disabled, `workmailmessageflow` permission removed), so it was dead code that advertised a rollback that no longer existed. Reverting now means restoring the permission, the receipt rule and the branch.
+    - **Alerts are authenticated**: the alert body names the device, so the handler acts only when both the SES envelope `mail.source` and the parsed `From:` are `alerts@sensaphone.net` (`ALERT_SENDERS`). Verified against the six real alerts in the email bucket, 2026-12-17: `Return-Path: <alerts@sensaphone.net>`, `Received-SPF: pass`, `DKIM d=sensaphone.net`. A refusal emits `RejectedSender` and pages. Residual risk: the receipt rule does not reject on SPF/DMARC, so this is as strong as the address being unspoofable at the receiver — check that out of band.
     - **The invoke permission existed in two places.** `PermissionToCallLambdaAbove` came from `template.yaml` (removed by PR #5). A second, hand-added resource-policy statement `AllowWorkMail` (`Principal: workmail.<region>.amazonaws.com`, `Condition: ArnLike AWS:SourceArn ...organization/*`) was created by the WorkMail console integration and was not managed by the template; `sam deploy` left it in place. It was removed manually on 2026-12-21 with `aws lambda remove-permission --statement-id AllowWorkMail`. After that the email function's only resource policy is SES — check with `aws lambda get-policy --function-name <email>`. Restore it, if ever needed, with `aws lambda add-permission --statement-id AllowWorkMail --principal workmail.<region>.amazonaws.com --action lambda:InvokeFunction --source-arn 'arn:aws:workmail:<region>:<account>:organization/*'`.
 
 ### Inbound Email Findings (verified 2026-12-16)
@@ -74,6 +75,7 @@ branches. Reads (login, `system_status`) and the SSM session cache write still
 happen in dry run.
 
 ### Alert Behavior Decisions
+- **No `intermittent_pumping` trigger**: the reason type was documented as live but nothing ever emitted it; the branch and its fixture were deleted (2026-12-22) so it is not mistaken for a working path.
 - **Well #3 chlorine**: not used. The handler intentionally ignores Well #3 chlorine alarms; `tests/unit/test_email_logic.py` asserts that no supply call is made.
 - **Zero/negative chlorine**: ignored on purpose. A Treatment Plant reading of `0` or below is treated as a wiring fault or power-loss artifact, not a low-chlorine alarm.
 - **Chlorine interlock in `supply`** (added after review): a pump is never *started* while `TP Chlorine Barrel Level` is at or below `chlorine_min_level` (SSM, default 0.5 Gal = Sensaphone's own alarm point), and never while that level is unreadable or the zone is missing. The refusal emits `ChlorineBlocked` and pages. This is a start gate on the live reading, not a latch: no state, nothing to clear, and it catches the restart paths the alert cannot (the daily timer, and the power-restored email). `0`/negative blocks here even though the email path ignores it, because on a start "unknown" is not "fine". The off direction is never gated. Well #3 has no chlorine sensor; chlorine is dosed only at the Treatment Plant.
@@ -98,15 +100,28 @@ An offline Sensaphone sentinel keeps returning its **last known** values: `is_on
 
 Note the guards key off `is_online`, not `power_value`, because the API cannot be trusted to clear `power_value` when a sentinel drops off the network.
 
-## Deployment Details
+### Session handling
+- Every API call goes through `sensaphone_auth.with_session`, which retries once after a re-login if the server rejects the cached session. The cache holds one session for four functions with no lock, so a revocation or a conflicting login would otherwise fail a relay change and keep failing on every retry until the cached expiry passed. A test in each handler asserts both the read and the write use it.
+- Expiries are written with an explicit UTC offset; legacy naive entries are still read as local time.
+- The error contract is "raise": `SensaphoneAPIError` / `SensaphoneAuthError`. The old `data['result']['success']` branches were deleted — an API failure propagates and pages through `handler-errors`.
+
+### Deployment Details
 - **Makefile**: repo root (`make build`, `make deploy`, `make test`)
 - **Vendored layer**: `layers/pysensaphone/python`; update with `make sync-layer`
 - **Dry run**: `make deploy DRY_RUN=true`
 - **Provenance**: `make deploy` passes `BUILD_STAMP` (git short SHA, `-dirty`
   when the tree is not clean) into the template, which sets it as an environment
-  variable on every function. `make verify-deploy` compares it, the layer
-  version, and `DRY_RUN` / `SUPPLY_INVOKE` against the deployed stack, so a stale
-  `.aws-sam/build` or a deploy from the wrong branch is caught immediately.
+  variable on every function **and** on the layer description. `make verify-deploy`
+  compares both stamps plus `DRY_RUN` / `SUPPLY_INVOKE`, so a stale
+  `.aws-sam/build` or a deploy from the wrong branch is caught — the layer version
+  number alone could not tell a rebuilt layer from a reused one. The running
+  library also reports `library_version` in every handler result body.
+- **SSM read scope**: each function is granted `ssm:GetParameter` on the
+  parameters it reads only (supply: the six timers + `chlorine_min_level`; tank88k:
+  the two thresholds; healthcheck: the session cache). The previous
+  `ParameterName: "*"` let all three read every parameter in the account. A name a
+  function cannot read falls back to its hardcoded default and emits
+  `MissingParameter`, which pages — so add new parameters to the template list.
 - **SAM Stack**: `melody-woods-water`
 - **Region**: `us-east-1`
 - **Profile**: `melody`

@@ -75,10 +75,20 @@ def main(argv=None):
     versions = lam.list_layer_versions(LayerName=LAYER_NAME).get("LayerVersions", [])
     if not versions:
         raise SystemExit(f"No layer versions found for {LAYER_NAME}")
-    newest_layer = max(v["Version"] for v in versions)
+    newest = max(versions, key=lambda v: v["Version"])
+    newest_layer = newest["Version"]
+    # The stamp on the functions proves the handlers; this proves the layer that
+    # goes with them came from the same build. Comparing only the version number
+    # could not tell a rebuilt layer from a reused one.
+    layer_description = newest.get("Description") or ""
 
     failures = []
     print(f"expected BUILD_STAMP: {expected_stamp}   newest layer version: {newest_layer}\n")
+    print(f"layer {LAYER_NAME} v{newest_layer}: {layer_description}")
+    if expected_stamp not in layer_description:
+        failures.append(f"layer {LAYER_NAME} v{newest_layer} description is "
+                        f"{layer_description!r}, which does not carry {expected_stamp!r} "
+                        "(stale build, or the layer was not built from this commit)")
     print(f"{'function':10} {'stamp':18} {'layer':6} {'DRY_RUN':8} {'SUPPLY_INVOKE':14} last modified")
     for logical in FUNCTIONS:
         cfg = lam.get_function_configuration(FunctionName=names[logical])

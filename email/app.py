@@ -6,6 +6,7 @@ import email
 import os
 import json
 import logging
+from email.utils import parseaddr
 
 # quiet boto3 message
 logging.getLogger("boto3").setLevel(logging.WARNING)
@@ -14,44 +15,71 @@ logging.getLogger("botocore").setLevel(logging.WARNING)
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
-def describe_event(event):
-    """Identifies the inbound channel and Sensaphone message id.
+# The only sender whose alerts are acted on. Sensaphone uses this address in the
+# envelope and in the From: header, and the domain is SPF- and DKIM-aligned, so
+# forging it needs control of sensaphone.net. Confirmed against the six real
+# alerts in the email bucket on 2026-12-17.
+ALERT_SENDERS = ('alerts@sensaphone.net',)
 
-    SES writes the raw message to S3 under its message id; WorkMail invokes with
-    its own. Both are live, so the channel is logged to keep double delivery
-    visible.
-    """
+
+class UntrustedSender(Exception):
+    """The alert did not come from ALERT_SENDERS."""
+
+
+def describe_event(event):
+    """SES message id for this invocation, or None when it is not an SES event."""
     records = event.get('Records') or []
     if records and records[0].get('eventSource') == 'aws:ses':
-        return 'ses', records[0].get('ses', {}).get('mail', {}).get('messageId')
-    if 'messageId' in event:
-        return 'workmail', event['messageId']
-    return 'unknown', None
+        return records[0].get('ses', {}).get('mail', {}).get('messageId')
+    return None
+
+
+def envelope_sender(event):
+    """The envelope MAIL FROM that SES recorded, if any."""
+    records = event.get('Records') or []
+    if not records:
+        return None
+    return records[0].get('ses', {}).get('mail', {}).get('source')
+
+
+def sender_is_trusted(parsed_msg, envelope):
+    """Whether this alert is from a sender we act on. Returns (trusted, seen).
+
+    Both addresses are checked. The envelope is the one a sender cannot point at
+    someone else's domain without failing SPF, and the From: header is what the
+    body's device name is read against -- a message that satisfies one but not
+    the other is not an alert.
+    """
+    header = parseaddr(parsed_msg.get('From', ''))[1].strip().lower()
+    envelope = (envelope or '').strip().lower()
+
+    if header not in ALERT_SENDERS:
+        return False, header or envelope or '<none>'
+    if envelope and envelope not in ALERT_SENDERS:
+        return False, envelope
+    return True, header
 
 
 def get_email_body(event):
-    """Detects event type (SES or WorkMail) and extracts email body."""
-    channel, message_id = describe_event(event)
+    """Text body of the SES alert, or None if it cannot be read.
 
-    if channel == 'ses':
-        bucket = f"melody-woods-water-emails-{boto3.client('sts').get_caller_identity()['Account']}"
-        logger.info("Inbound email via SES (messageId=%s, bucket=%s)", message_id, bucket)
-
-        s3 = boto3.client('s3')
-        response = s3.get_object(Bucket=bucket, Key=message_id)
-        raw_content = response['Body'].read()
-        parsed_msg = email.message_from_bytes(raw_content)
-
-    elif channel == 'workmail':
-        logger.info("Inbound email via WorkMail (messageId=%s)", message_id)
-
-        workmail = boto3.client('workmailmessageflow', region_name=os.environ["AWS_REGION"])
-        raw_msg = workmail.get_raw_message_content(messageId=message_id)
-        parsed_msg = email.message_from_bytes(raw_msg['messageContent'].read())
-
-    else:
-        logger.warning("Unrecognised email event: no SES record and no messageId")
+    Raises UntrustedSender when the alert is not from ALERT_SENDERS, so an
+    unreadable message and an untrusted one are not reported as the same thing.
+    """
+    message_id = describe_event(event)
+    if not message_id:
+        logger.warning("Unrecognised email event: not an SES receipt rule invocation")
         return None
+
+    bucket = f"melody-woods-water-emails-{boto3.client('sts').get_caller_identity()['Account']}"
+    logger.info("Inbound email via SES (messageId=%s, bucket=%s)", message_id, bucket)
+
+    response = boto3.client('s3').get_object(Bucket=bucket, Key=message_id)
+    parsed_msg = email.message_from_bytes(response['Body'].read())
+
+    trusted, seen = sender_is_trusted(parsed_msg, envelope_sender(event))
+    if not trusted:
+        raise UntrustedSender(seen)
 
     body = b""
     if parsed_msg.is_multipart():
@@ -75,6 +103,7 @@ def get_email_body(event):
         logger.warning("Email body is not valid UTF-8 (messageId=%s)", message_id)
         return None
 
+
 def supply_forwarding_enabled():
     """Whether parsed alerts should be forwarded to the supply function.
 
@@ -97,7 +126,7 @@ def invoke_supply_lambda(payload):
 
     lambda_client = boto3.client('lambda')
     supply_lambda = os.environ.get("SUPPLY_LAMBDA_NAME")
-    
+
     if not supply_lambda:
         return {'success': False, 'msg': 'Configuration error: SUPPLY_LAMBDA_NAME not set'}
 
@@ -110,27 +139,35 @@ def invoke_supply_lambda(payload):
             'HTTPStatusCode': invoke_response['StatusCode'],
             'pump': payload['pump_name'], 'requested': payload.get('pump')}
 
+
 def lambda_handler(event, context):
-    channel, message_id = describe_event(event)
+    message_id = describe_event(event)
     if not supply_forwarding_enabled():
         emit_metric('ForwardingPaused')
         logger.warning("SUPPLY_INVOKE is false: alerts will be parsed but not forwarded "
-                       "(channel=%s messageId=%s)", channel, message_id)
+                       "(messageId=%s)", message_id)
 
-    body_text = get_email_body(event)
+    try:
+        body_text = get_email_body(event)
+    except UntrustedSender as untrusted:
+        logger.warning("Refusing alert from untrusted sender %s (messageId=%s)",
+                       untrusted, message_id)
+        emit_metric('RejectedSender')
+        return {'statusCode': 403, 'body': f'Untrusted sender: {untrusted}'}
+
     if not body_text:
-        logger.warning("Could not parse email body (channel=%s messageId=%s)", channel, message_id)
+        logger.warning("Could not parse email body (messageId=%s)", message_id)
         emit_metric('BadEmail')
         return {'statusCode': 400, 'body': 'Could not parse email body'}
 
     parser = SensaphoneEmailParser(body_text)
     sentinel = parser.get_sentinel_name()
-    
+
     well3_payload = {
         "sentinel_name": "Well#3", "pump_name": "#3 Well Pump", "pump": "off",
         "reason": {"type": "email_alarm", "value": True}
     }
-    
+
     actions = []
 
     # 1. Check for Chlorine Alarms. Only the Treatment Plant barrel is in use;
@@ -149,7 +186,7 @@ def lambda_handler(event, context):
         if sentinel in ['TreatmentPlant', 'Well#3']:
             logger.info(f"Power outage at {sentinel}. Shutting off Well #3.")
             actions.append(invoke_supply_lambda(well3_payload))
-    
+
     elif power_status == 'NORMAL':
         if sentinel in ['TreatmentPlant', 'Well#3']:
             logger.info(f"Power restored at {sentinel}. Instructing Well #3 to Resume.")
@@ -157,5 +194,5 @@ def lambda_handler(event, context):
             actions.append(invoke_supply_lambda(well3_payload))
 
     result_msg = actions if actions else "No action required."
-    logger.info("channel=%s messageId=%s result=%s", channel, message_id, result_msg)
+    logger.info("messageId=%s result=%s", message_id, result_msg)
     return {'statusCode': 200, 'body': json.dumps(result_msg)}
