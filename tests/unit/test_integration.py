@@ -57,10 +57,13 @@ class TestIntegration(unittest.TestCase):
             timeout=900,
         )
         if build.returncode != 0:
-            raise unittest.SkipTest(
-                "sam build --use-container failed: "
-                + (build.stderr or build.stdout or "").strip().splitlines()[-1]
-            )
+            # A failed build is a failure, not an unavailable environment: the
+            # class-level skip above already covers missing docker/sam. Skipping
+            # here turned a broken build into a skipped test, and `make test`
+            # still passed.
+            detail = (build.stderr or build.stdout or "").strip().splitlines()
+            raise RuntimeError(
+                "sam build --use-container failed: " + (detail[-1] if detail else "(no output)"))
 
     def _invoke(self, function, event_file, *extra_args):
         args = [SAM_BIN, "local", "invoke", function, "-e", event_file, *extra_args]
