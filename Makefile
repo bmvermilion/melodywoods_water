@@ -121,7 +121,7 @@ test-integration:
 
 dry-run:
 	@echo "Invoking Supply Lambda in DRY RUN mode..."
-	$(SAM) local invoke supply -e events/supply_well3_test_event.json --parameter-overrides "ParameterKey=DryRun,ParameterValue=true"
+	$(SAM) local invoke supply -e events/supply_well3_test_event.json --parameter-overrides "DryRun=true"
 
 # Delivers synthetic Sensaphone alerts through the real SES code path (S3 upload
 # + SES-shaped invoke). Pauses forwarding (SUPPLY_INVOKE=false) on the email
