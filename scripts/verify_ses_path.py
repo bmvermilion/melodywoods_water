@@ -64,6 +64,11 @@ def pause_forwarding(lam, function_name, variables):
     """Sets SUPPLY_INVOKE=false, waits for the update, and confirms it stuck."""
     variables = dict(variables)
     variables["SUPPLY_INVOKE"] = "false"
+    # When this pause began. The handler treats a pause within the last 15
+    # minutes as deliberate and does not raise alert-forwarding-paused; a run
+    # killed before it can restore this therefore starts paging rather than
+    # silencing the alarm.
+    variables["SUPPLY_INVOKE_MAINTENANCE"] = str(int(datetime.now(timezone.utc).timestamp()))
     lam.update_function_configuration(
         FunctionName=function_name, Environment={"Variables": variables})
     lam.get_waiter("function_updated").wait(FunctionName=function_name)
@@ -79,6 +84,7 @@ def pause_forwarding(lam, function_name, variables):
 def resume_forwarding(lam, function_name, original_value):
     variables = lam.get_function_configuration(
         FunctionName=function_name).get("Environment", {}).get("Variables", {})
+    variables.pop("SUPPLY_INVOKE_MAINTENANCE", None)
     variables["SUPPLY_INVOKE"] = original_value
     lam.update_function_configuration(
         FunctionName=function_name, Environment={"Variables": variables})

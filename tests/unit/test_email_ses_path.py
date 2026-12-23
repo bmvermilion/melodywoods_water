@@ -10,6 +10,7 @@ import io
 import json
 import os
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -300,6 +301,47 @@ class TestSupplyForwardingGate(unittest.TestCase):
                                     'SUPPLY_INVOKE': 'false'}), \
              patch('app.emit_metric') as mock_metric:
             email_app.lambda_handler(ses_event(), None)
+        mock_metric.assert_called_once_with('ForwardingPaused')
+
+    def test_a_deliberate_pause_does_not_page(self):
+        """scripts/verify_ses_path.py pauses for seconds; that must not alarm.
+
+        alert-forwarding-paused is meant for a pause somebody forgot. The verify
+        script marks its own pause, so the documented verification run no longer
+        guarantees a page while a real one still does.
+        """
+        fake = FakeAws(self.raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn',
+                                     'SUPPLY_INVOKE': 'false',
+                                     'SUPPLY_INVOKE_MAINTENANCE': str(int(time.time()))}), \
+             patch('app.emit_metric') as mock_metric:
+            email_app.lambda_handler(ses_event(), None)
+
+        mock_metric.assert_not_called()
+
+    def test_a_marker_that_outlived_its_run_pages(self):
+        """A verify run killed between pause and restore must not silence it."""
+        stale = str(int(time.time()) - email_app.PAUSE_MAINTENANCE_WINDOW_SECONDS - 60)
+        fake = FakeAws(self.raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn',
+                                     'SUPPLY_INVOKE': 'false',
+                                     'SUPPLY_INVOKE_MAINTENANCE': stale}), \
+             patch('app.emit_metric') as mock_metric:
+            email_app.lambda_handler(ses_event(), None)
+
+        mock_metric.assert_called_once_with('ForwardingPaused')
+
+    def test_an_unreadable_marker_pages(self):
+        fake = FakeAws(self.raw)
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn',
+                                     'SUPPLY_INVOKE': 'false',
+                                     'SUPPLY_INVOKE_MAINTENANCE': 'true'}), \
+             patch('app.emit_metric') as mock_metric:
+            email_app.lambda_handler(ses_event(), None)
+
         mock_metric.assert_called_once_with('ForwardingPaused')
 
     def test_paused_forwarding_skips_lambda_invoke(self):
