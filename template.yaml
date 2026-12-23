@@ -668,7 +668,10 @@ Resources:
         may be arriving and being dropped silently. Check 'make logs-canary'.
       Namespace: MelodyWoodsHealth
       MetricName: CanarySuccess
-      Statistic: Sum
+      # Minimum, not Sum: the canary publishes 1 for a pass and 0 for a failure,
+      # so a Sum let one failed run hide behind another that passed in the same
+      # hour. Minimum is 0 if any run in the period failed.
+      Statistic: Minimum
       Period: 3600
       EvaluationPeriods: 1
       Threshold: 1
