@@ -120,8 +120,10 @@ Run these from the repo root:
   temporarily set on the email function so no pump is touched.
 - `make verify-deploy`: Prove the deployed stack matches this checkout -- the
   `BUILD_STAMP` git revision on every function, the same stamp on the layer's
-  description (the version number alone cannot tell a rebuilt layer from a reused
-  one), and the `DRY_RUN` / `SUPPLY_INVOKE` flags. `make deploy` records the stamp (with a
+  description, that the deployed layer's **contents** match
+  `layers/pysensaphone/python` file for file (the stamp cannot see inside it, and
+  that directory holds the credential blob), and the `DRY_RUN` / `SUPPLY_INVOKE`
+  flags. `make deploy` records the stamp (with a
   `-dirty` suffix if the tree was not clean).
 - `make logs-supply`: Tail live logs for the supply function.
 - `make clean`: Remove build artifacts and `__pycache__` directories.
@@ -143,7 +145,9 @@ power-off, power-restored), then deletes the object. The message id appears in
 `make logs-email` as `messageId=...`.
 
 No pump is touched: the email function's `SUPPLY_INVOKE` variable is set to
-`false` for the duration and restored afterwards. **Forwarding is genuinely off
+`false` (with `SUPPLY_INVOKE_MAINTENANCE=true`, so this deliberate pause does not
+raise `alert-forwarding-paused`) for the duration and restored afterwards; the marker is a timestamp believed for 15 minutes.
+**Forwarding is genuinely off
 during that window**, so a real Sensaphone alarm arriving in the few seconds of a
 run is parsed and logged but not actioned -- run it when alarms are unlikely. Any
 `make deploy` resets `SUPPLY_INVOKE` to `true` from the template, so a paused
@@ -173,6 +177,7 @@ until it is clicked the topic delivers nothing and every alarm is silent.
 | `alert-sender-rejected` | `RejectedSender` metric | an alert arrived from a sender that is not `ALERT_SENDERS`: Sensaphone changed address, or spoofing |
 | `alert-forwarding-paused` | `ForwardingPaused` metric | forwarding left paused after maintenance or a `verify-ses` run |
 | `pump-refused-no-chlorine` | `ChlorineBlocked` metric | a pump was not started: the TP chlorine barrel was empty or unreadable |
+| `pump-still-blocked-no-chlorine` | `ChlorineBlocked` for 8 consecutive hours | the barrel is still low and the 88k tank is draining with nothing filling it |
 | `ssm-parameter-missing` | `MissingParameter` metric | a timer or threshold fell back to its hardcoded value |
 | `sensaphone-auth-failing` | `AuthFailure` metric, 5 min | login is broken: every API call will fail on the next run |
 | `canary-failing` | hourly canary published 0, or nothing | the automation can no longer read Sensaphone or no longer parses its alerts |

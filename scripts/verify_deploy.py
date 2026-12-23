@@ -14,13 +14,20 @@ Usage:
 """
 
 import argparse
+import hashlib
+import io
 import os
+import pathlib
 import subprocess
 import sys
+import urllib.request
+import zipfile
 
 import boto3
 
 FUNCTIONS = ("email", "supply", "tank88k", "healthcheck")
+LAYER_CONTENT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "layers", "pysensaphone", "python")
 LAYER_NAME = "pysensaphone-lib"
 ALERT_TOPIC_NAME = "melody-woods-alerts"
 
@@ -35,6 +42,8 @@ def parse_args(argv=None):
                         help="expected DRY_RUN value on the functions")
     parser.add_argument("--expect-log-retention", type=int, default=60,
                         help="expected CloudWatch log retention in days (0 to skip)")
+    parser.add_argument("--skip-layer-digest", action="store_true",
+                        help="do not download and compare the deployed layer's contents")
     return parser.parse_args(argv)
 
 
@@ -50,6 +59,45 @@ def local_stamp():
         return None, "not a git checkout"
     dirty = bool(git("status", "--porcelain").stdout.strip())
     return sha + ("-dirty" if dirty else ""), None
+
+
+def _content_digest(entries):
+    """SHA-256 over sorted (relative path, file hash) pairs."""
+    digest = hashlib.sha256()
+    for name, data in sorted(entries):
+        digest.update(name.encode() + b"\0")
+        digest.update(hashlib.sha256(data).digest())
+    return digest.hexdigest()
+
+
+def _skip(name):
+    return "__pycache__" in name.split("/") or name.endswith(".pyc")
+
+
+def local_layer_digest():
+    root = pathlib.Path(LAYER_CONTENT)
+    files = [(str(path.relative_to(root)), path.read_bytes())
+             for path in root.rglob("*") if path.is_file() and not _skip(str(path.relative_to(root)))]
+    return _content_digest(files), len(files)
+
+
+def deployed_layer_digest(lam, layer_name, version):
+    """Digest of the layer zip CloudFormation actually deployed.
+
+    The stamp on the layer proves it was built from the right commit; this proves
+    what is inside it, which the stamp cannot: layers/pysensaphone/python holds
+    the credential blob, and that blob is not in any commit.
+    """
+    meta = lam.get_layer_version(LayerName=layer_name, VersionNumber=version)
+    blob = urllib.request.urlopen(meta["Content"]["Location"], timeout=120).read()
+    entries = []
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        for item in archive.infolist():
+            if item.is_dir() or _skip(item.filename):
+                continue
+            name = item.filename[len("python/"):] if item.filename.startswith("python/") else item.filename
+            entries.append((name, archive.read(item)))
+    return _content_digest(entries), len(entries)
 
 
 def physical_names(cfn, stack):
@@ -89,6 +137,19 @@ def main(argv=None):
         failures.append(f"layer {LAYER_NAME} v{newest_layer} description is "
                         f"{layer_description!r}, which does not carry {expected_stamp!r} "
                         "(stale build, or the layer was not built from this commit)")
+
+    if not args.skip_layer_digest:
+        try:
+            deployed_digest, deployed_files = deployed_layer_digest(lam, LAYER_NAME, newest_layer)
+            local_digest, local_files = local_layer_digest()
+        except Exception as exc:                       # network, S3, zip: report, do not crash
+            failures.append(f"could not compare the layer's contents: {exc}")
+        else:
+            print(f"layer content: {local_files} files local, {deployed_files} deployed "
+                  f"({local_digest[:12]}… / {deployed_digest[:12]}…)")
+            if deployed_digest != local_digest:
+                failures.append("the deployed layer's contents differ from "
+                                f"{LAYER_CONTENT}: it was not built from this tree")
     print(f"{'function':10} {'stamp':18} {'layer':6} {'DRY_RUN':8} {'SUPPLY_INVOKE':14} last modified")
     for logical in FUNCTIONS:
         cfg = lam.get_function_configuration(FunctionName=names[logical])

@@ -6,6 +6,7 @@ import email
 import os
 import json
 import logging
+import time
 from email.utils import parseaddr
 
 # quiet boto3 message
@@ -104,6 +105,31 @@ def get_email_body(event):
         return None
 
 
+# How long a marked pause is believed. Long enough for a verification run, short
+# enough that one killed mid-flight starts paging instead of silencing the alarm.
+PAUSE_MAINTENANCE_WINDOW_SECONDS = 900
+
+
+def forwarding_paused_deliberately():
+    """Whether the pause was set by something that intends to undo it.
+
+    scripts/verify_ses_path.py sets SUPPLY_INVOKE_MAINTENANCE to the epoch it
+    paused alongside SUPPLY_INVOKE=false. Without this, every verification run
+    tripped alert-forwarding-paused -- the tool the README recommends guaranteed a
+    page -- while a pause somebody forgot looked identical.
+
+    The value is a timestamp, not a flag, because a run killed between pausing and
+    restoring would otherwise leave forwarding off with the alarm silenced. Past
+    the window the pause is treated like any other and pages.
+    """
+    raw = os.environ.get("SUPPLY_INVOKE_MAINTENANCE", "")
+    try:
+        paused_at = float(raw)
+    except (TypeError, ValueError):
+        return False
+    return 0 <= time.time() - paused_at < PAUSE_MAINTENANCE_WINDOW_SECONDS
+
+
 def supply_forwarding_enabled():
     """Whether parsed alerts should be forwarded to the supply function.
 
@@ -143,9 +169,13 @@ def invoke_supply_lambda(payload):
 def lambda_handler(event, context):
     message_id = describe_event(event)
     if not supply_forwarding_enabled():
-        emit_metric('ForwardingPaused')
-        logger.warning("SUPPLY_INVOKE is false: alerts will be parsed but not forwarded "
-                       "(messageId=%s)", message_id)
+        if forwarding_paused_deliberately():
+            logger.info("SUPPLY_INVOKE is false for a verification run (messageId=%s); "
+                        "not raising alert-forwarding-paused", message_id)
+        else:
+            emit_metric('ForwardingPaused')
+            logger.warning("SUPPLY_INVOKE is false: alerts will be parsed but not forwarded "
+                           "(messageId=%s)", message_id)
 
     try:
         body_text = get_email_body(event)

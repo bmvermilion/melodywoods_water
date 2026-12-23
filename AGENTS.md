@@ -132,3 +132,8 @@ Note the guards key off `is_online`, not `power_value`, because the API cannot b
 ## CI
 - `melodywoods_water`: GitHub Actions runs `make lint test-unit`.
 - `pysensaphone`: GitHub Actions installs the package and runs its unit tests.
+
+### Alarm hygiene and layer provenance (2026-12-23)
+- **A deliberate pause marks itself.** `scripts/verify_ses_path.py` sets `SUPPLY_INVOKE_MAINTENANCE=true` alongside `SUPPLY_INVOKE=false`, and the handler then does not emit `ForwardingPaused`. The value is the epoch it paused, and it is believed for 15 minutes, so a run killed between pausing and restoring pages instead of silencing the alarm. Before this, every `make verify-ses` run — the tool the README tells you to run — tripped `alert-forwarding-paused`, which trains people to ignore it. A pause set any other way, including one somebody forgot, still pages within the hour.
+- **Two alarms on `ChlorineBlocked`, on purpose.** `pump-refused-no-chlorine` fires once when the barrel first runs low; `pump-still-blocked-no-chlorine` fires when the same metric has data in eight consecutive hourly periods, i.e. the barrel was never refilled and the tank is draining. Do not collapse them: one is "inspect now", the other is "this has been going on all night".
+- **`verify-deploy` downloads the deployed layer and compares its contents** with `layers/pysensaphone/python` — same file list, same bytes. The stamp proves which commit built the layer; this proves what is inside it, which matters because the credential blob ships in that directory and is in no commit. `--skip-layer-digest` exists for when the download cannot happen, and says so in the output rather than passing silently.
