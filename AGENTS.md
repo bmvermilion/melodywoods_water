@@ -23,7 +23,8 @@ A `pysensaphone` checkout sitting next to this repo (default `../pysensaphone`) 
 - [~] **Configuration**: Timers and tank thresholds come from SSM; device and zone names still live in the handlers. `DRY_RUN` and `SENSAPHONE_USERNAME` are environment variables.
 - [x] **Shared Utilities**: Centralized timezone handling and scheduling logic.
 - [x] **Inbound email channels**: Both SES and WorkMail invoke the handler; `email/app.py` logs `channel=` and `messageId=` on every invocation and reports them in the final result line.
-- [x] **Spring pump**: Timer control remains available (`spring_*`), but it is not scheduled and email/power alerts intentionally do not trigger it.
+- [x] **Spring pump**: Timer control remains available (`spring_*`), but it is not scheduled and email/power alerts intentionally do not trigger it. The `Spring Pump` relay lives on the **TreatmentPlant** sentinel, not on a device named `spring`, so an event must carry `sentinel_name: TreatmentPlant` to resolve.
+- [x] **Well #5 is monitored, not controlled**: its sentinel has no output zone (meters, level, pump current, temperature only), so `well5-timer` is disabled and enabling it would only log a 404. Recorded so the disabled schedule is not mistaken for something that works.
 
 ### Infrastructure Migration
 - [x] **Amazon WorkMail Deprecation**: Amazon WorkMail is being discontinued on March 31, 2027.
@@ -75,6 +76,7 @@ happen in dry run.
 ### Alert Behavior Decisions
 - **Well #3 chlorine**: not used. The handler intentionally ignores Well #3 chlorine alarms; `tests/unit/test_email_logic.py` asserts that no supply call is made.
 - **Zero/negative chlorine**: ignored on purpose. A Treatment Plant reading of `0` or below is treated as a wiring fault or power-loss artifact, not a low-chlorine alarm.
+- **Chlorine interlock in `supply`** (added after review): a pump is never *started* while `TP Chlorine Barrel Level` is at or below `chlorine_min_level` (SSM, default 0.5 Gal = Sensaphone's own alarm point), and never while that level is unreadable or the zone is missing. The refusal emits `ChlorineBlocked` and pages. This is a start gate on the live reading, not a latch: no state, nothing to clear, and it catches the restart paths the alert cannot (the daily timer, and the power-restored email). `0`/negative blocks here even though the email path ignores it, because on a start "unknown" is not "fine". The off direction is never gated. Well #3 has no chlorine sensor; chlorine is dosed only at the Treatment Plant.
 - **No low-level override**: do not add "turn the 5hp pump on whenever the level looks low". It was removed once already (`a25009f`, 2021) and must not come back. A falling level is not evidence that water is needed: during a burst pipe or a planned isolation between the TP and the 88k, the level drops while the pump must stay off. Pumping is therefore only ever driven by the scheduled night window (21:00-07:59) plus the operator, never by a low-level trigger.
 - **Faults are handed to a human**: offline sentinel, invalid level, no AC, or no power all stop the pump and leave the site for manual operation. There is no latch -- the guards are re-evaluated per run -- so the schedule resumes on its own once readings look sane again.
 
@@ -90,7 +92,9 @@ An offline Sensaphone sentinel keeps returning its **last known** values: `is_on
 - `88k_tank`: only the **pump site's** power gates the pump. The 88k's own `power_value` / `A/C Pwr` are logged (warning) but do not block: the tank runs on battery/UPS, so an online sentinel reporting a plausible level is still trustworthy. An earlier version stopped the pump below 90 V A/C; that was dropped because it fails closed on a signal the pump does not depend on.
 - `88k_tank`: the 9 PM ON branch requires `0 < level < shutoff_level`; it used to fire unconditionally. A tank already at the high limit is skipped with `9PM ON skipped`.
 - `88k_tank`: the night fill window is 21:00-07:59 and is evaluated on hourly runs too, so a blocked 9 PM attempt recovers the same night. It stays gated below `shutoff_noon_level` (22.8), which prevents an hourly on/off cycle after a high-limit shutoff.
-- `supply`: an offline device is never turned ON; turning it OFF is still allowed.
+- `supply`: an offline device is never turned ON; turning it OFF is still allowed, and so is turning it off while its `power_value` reads Off (the power gate only guards ON -- a relay left at On re-energizes when AC returns).
+- `88k_tank`: `power_value` is normalised and **anything other than `On` is power-out** -- shut the pump off and return 503. It used to branch on the exact string `"Off"`, so `"Unknown"`, `null` or `"on"` fell through and silently discarded an already-decided high-limit shutoff.
+- **Discovery is alarmed**: `find_device`/`find_zone` failures in `supply` and `88k_tank` return a 404, which is a normal-looking result and used to page nobody. They now emit `DiscoveryMiss` (`pump-target-not-found`), so a renamed relay, a renamed sentinel, or a pump the sentinel does not have (Well#5) becomes visible instead of the handler quietly doing nothing. The canary asserts the same zone names at rest.
 
 Note the guards key off `is_online`, not `power_value`, because the API cannot be trusted to clear `power_value` when a sentinel drops off the network.
 

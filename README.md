@@ -29,7 +29,10 @@ Autonomous management of the main 88k storage tank.
   is treated as a **sensor fault, not an empty tank** -- the automation stops and
   the site needs to be inspected and run manually. The 88k's own utility power is
   logged but does not stop the pump: the site runs on battery/UPS, so a live level
-  is still trustworthy. Only the Treatment Plant's power gates the pump.
+  is still trustworthy. Only the Treatment Plant's power gates the pump, and
+  **any** value other than `On` (including an unexpected or missing one) is
+  treated as power-out: the pump is shut off and the run returns 503, so a casing
+  change or a new state in the API can never silently skip the shutoff.
 - **Level check before starting**: the 9 PM ON only fires when the (live) level
   is below the high limit. An offline sentinel reports its last known level
   forever, so the cloud payload cannot distinguish "modem rebooted" from "site
@@ -41,11 +44,24 @@ Autonomous management of the main 88k storage tank.
 Scheduled control of the supply pumps.
 
 - **Timers**: Runs every 15 minutes and compares Pacific time against
-  `well3_on` / `well3_off` in SSM. Well #5 and the spring use the same timer
-  pattern (`well5_*`, `spring_*`). The Well #5 schedule is disabled in the
-  template; the spring is not scheduled, and email/power alerts do not
-  trigger it.
+  `well3_on` / `well3_off` in SSM. The window opens *at* the configured time and
+  stays open for 15 minutes, so a delayed run still acts but nothing switches
+  early. Well #5 and the spring use the same timer pattern (`well5_*`,
+  `spring_*`). The Well #5 schedule is disabled in the template; the spring is
+  not scheduled, and email/power alerts do not trigger it. Well #5's Sentinel
+  reports meters, level, pump current and temperature but has **no output
+  zone**: it is monitored, not controlled, and enabling `well5-timer` would only
+  log a 404.
 - **Flexible Scheduling**: Adjust the SSM timers instead of redeploying.
+- **Chlorine interlock**: A pump is never started while the Treatment Plant
+  chlorine barrel (`TP Chlorine Barrel Level`) is at or below
+  `chlorine_min_level` (SSM, default 0.5 Gal -- Sensaphone's own low-level alarm
+  point), and never while that level is unreadable or the zone is missing. The
+  check reads the same `system_status` the handler already fetched, so it costs
+  no extra API call. It needs no latch: it is re-evaluated on every start, so
+  neither the daily timer nor a power-restore email can resume a well with an
+  empty barrel. A refusal emits `ChlorineBlocked` and pages a human. Turning a
+  pump **off** is never blocked by any of these gates.
 - **Alerts**: Handles `email_alarm` and `intermittent_pumping` events from the
   email handler. Alerts currently act on Well #3 only.
 
@@ -56,7 +72,9 @@ Reacts to Sensaphone alarm emails.
   Well #3. Well #3 chlorine alarms are not currently used and are ignored. A
   reading of `0` or below is treated as a wiring/power artifact and ignored.
 - **Power Protection**: Power loss at the Treatment Plant or Well #3 shuts off
-  Well #3. Power restoration resumes it, subject to the Well #3 daily window.
+  Well #3. Power restoration resumes it, subject to the Well #3 daily window and
+  to the supply-side chlorine interlock -- this alert is the immediate stop, the
+  interlock is what prevents a restart.
 - **Trigger**: The function is invoked by an SES receipt rule. The trigger is
   not created by this template; see [External setup](#external-setup). The
   handler logs `channel=ses` and the Sensaphone `messageId` on every invocation;
@@ -138,9 +156,11 @@ until it is clicked the topic delivers nothing and every alarm is silent.
 | `schedule-failures` | EventBridge fails to invoke | the automation is not being triggered at all |
 | `supply-not-running` | < 2 runs in an hour | the 15-minute timer stopped |
 | `tank88k-not-running` | < 1 run in an hour | the hourly check and 9 PM fill stopped |
-| `pump-refused-to-run` | `RefusedActuation` metric | the 88k declined to run the pump: offline or invalid level, someone should inspect |
+| `pump-refused-to-run` | `RefusedActuation` metric | the 88k declined to run the pump: tank or pump-site sentinel offline, or invalid level |
+| `pump-target-not-found` | `DiscoveryMiss` metric | a handler could not find a device or zone it looks up by name, so it did nothing (a rename, or a pump the sentinel does not have) |
 | `alert-email-unreadable` | `BadEmail` metric | an alarm email arrived and was dropped |
 | `alert-forwarding-paused` | `ForwardingPaused` metric | forwarding left paused after maintenance or a `verify-ses` run |
+| `pump-refused-no-chlorine` | `ChlorineBlocked` metric | a pump was not started: the TP chlorine barrel was empty or unreadable |
 | `ssm-parameter-missing` | `MissingParameter` metric | a timer or threshold fell back to its hardcoded value |
 | `sensaphone-auth-failing` | `AuthFailure` metric, 5 min | login is broken: every API call will fail on the next run |
 | `canary-failing` | hourly canary published 0, or nothing | the automation can no longer read Sensaphone or no longer parses its alerts |
@@ -230,6 +250,8 @@ The template assumes these already exist in the AWS account:
   - Timers: `well3_on`, `well3_off`, `well5_on`, `well5_off`, `spring_on`,
     `spring_off` (spring is not currently scheduled)
   - Tank thresholds: `shutoff_level_88k`, `shutoff_noon_level_88k`
+  - Chlorine interlock: `chlorine_min_level` (defaults to 0.5 Gal if absent, and
+    raises `ssm-parameter-missing` until it is created)
   - `/sensaphone/session` is a SecureString cache created by the functions.
 - **Encrypted credential blob** at
   `layers/pysensaphone/python/pysensaphone/encrypted_controls.pem`. It is not

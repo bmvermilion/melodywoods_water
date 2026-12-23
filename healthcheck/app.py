@@ -29,6 +29,16 @@ logger.setLevel(logging.INFO)
 # Names the tank and supply logic looks up by string; a rename breaks them.
 REQUIRED_DEVICES = ('TreatmentPlant', '88kTank', 'Well#3', 'Well#5')
 
+# Zones the handlers look up by exact name. A rename does not raise: supply and
+# tank88k return a 404 result, which is a normal response and pages nobody. The
+# pump relays and the chlorine interlock therefore have to be asserted here.
+# Well#5 has no output zone at all -- it is monitored, not controlled.
+REQUIRED_ZONES = {
+    'TreatmentPlant': ('88k Pump', 'TP Chlorine Barrel Level'),
+    'Well#3': ('#3 Well Pump',),
+    '88kTank': ('88k Level',),
+}
+
 METRIC_NAMESPACE = 'MelodyWoodsHealth'
 METRIC_NAME = 'CanarySuccess'
 
@@ -61,11 +71,15 @@ def check_devices(devices):
         problems.append(f"device(s) missing from system_status: {missing}")
         return problems
 
+    for device_name, zone_names in REQUIRED_ZONES.items():
+        device = water_logic.find_device(devices, device_name)
+        for zone_name in zone_names:
+            if not water_logic.find_zone(device, zone_name):
+                problems.append(f"{device_name} has no {zone_name!r} zone")
+
     tank = water_logic.find_device(devices, '88kTank')
     level_zone = water_logic.find_zone(tank, '88k Level')
-    if not level_zone:
-        problems.append("88kTank has no '88k Level' zone")
-    elif not re.search(r'-?\d+(?:\.\d+)?', str(level_zone['value'])):
+    if level_zone and not re.search(r'-?\d+(?:\.\d+)?', str(level_zone['value'])):
         # parse_tank_level falls back to 0.0 for garbage, so check the raw text.
         problems.append(f"'88k Level' has no numeric reading: {level_zone['value']!r}")
 

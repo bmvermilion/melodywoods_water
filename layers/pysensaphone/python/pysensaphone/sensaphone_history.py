@@ -1,6 +1,5 @@
 from .exceptions import SensaphoneAPIError
 from .get_sensaphone import sensaphone_request, system_status
-import json
 import logging
 import pandas as pd
 from typing import List, Tuple
@@ -139,12 +138,14 @@ def get_device_log_points(creds: dict, df: pd.DataFrame) -> Tuple[List[int], pd.
 
     data = sensaphone_request(url, payload)
 
+    # Read defensively: an account or device with no history returns a shape
+    # without the log_points list, and that is not an error.
+    history = (data.get('response') or {}).get('history') or {}
+    records = (history.get('data_log_points') or {}).get('log_points') or []
+
     # Collect the mapping first, then assign with .loc: chained assignment
     # (df['log_point'][mask] = ...) is a no-op under pandas copy-on-write.
-    by_zone = {
-        z['zone_id']: z['log_point']
-        for z in data['response']['history']['data_log_points']['log_points']
-    }
+    by_zone = {z.get('zone_id'): z.get('log_point') for z in records if isinstance(z, dict)}
     log_points = []
     for zone_id in df.zone_id.unique():
         if zone_id in by_zone:
@@ -193,10 +194,10 @@ def get_data_log(creds: dict, begin_offset: int, record_offset: int, log_points:
 
     data = sensaphone_request(url, payload)
 
-    if data['result']['success'] and len(data['response']['history']['data_log']) > 0:
-        # create dataframe from response
-        return pd.DataFrame(data['response']['history']['data_log'])
+    history = (data.get('response') or {}).get('history') or {}
+    rows = history.get('data_log') or []
+    if rows:
+        return pd.DataFrame(rows)
 
     logger.error('ERROR Datalog - No data returned')
-    logger.error(json.dumps(data['result']))
     return pd.DataFrame(columns=DATA_LOG_COLUMNS)
