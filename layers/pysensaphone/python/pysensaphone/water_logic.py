@@ -6,7 +6,7 @@ import re
 import os
 import json
 from typing import List, Dict, Any, Union, Optional
-from .exceptions import WaterLogicError
+from . import __version__
 from .metrics import emit_metric
 
 logger = logging.getLogger(__name__)
@@ -56,25 +56,39 @@ def get_ssm_param(param_name: str, default_value: Optional[Union[str, float]] = 
             return None
 
 def is_within_window(timer_str: str, current_time: datetime.datetime, window_minutes: int = 15) -> bool:
-    """
-    Checks if the current time is within a window (default 15 mins) of the target timer.
+    """True when current_time is the timer or up to window_minutes after it.
+
+    The window opens *at* ``timer_str`` and stays open for ``window_minutes``:
+    a scheduled run that starts late still acts, one that starts early does not
+    act before the configured time. Both bounds are inclusive, so with a
+    15-minute cron the run after the timer repeats the same command -- a no-op,
+    because the output already matches.
+
+    Yesterday's date is checked too, so a timer near midnight (e.g. 23:50) still
+    matches a run that lands just after it.
+
     timer_str: "HH:MM" format.
     """
     if not timer_str:
         return False
-        
+
     try:
         hour, minute = map(int, timer_str.split(':'))
-        target_time = current_time.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        
-        # Difference in minutes
-        diff_minutes = (target_time - current_time).total_seconds() / 60
-        
-        # Logic from supply/app.py: 15 > on_mins >= -1
-        return window_minutes > diff_minutes >= -1
     except ValueError:
         logger.error(f"Invalid timer format: {timer_str}")
         return False
+
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        logger.error(f"Timer out of range: {timer_str!r}")
+        return False
+
+    for days_back in (0, 1):
+        target = (current_time - datetime.timedelta(days=days_back)).replace(
+            hour=hour, minute=minute, second=0, microsecond=0)
+        elapsed_minutes = (current_time - target).total_seconds() / 60
+        if 0 <= elapsed_minutes <= window_minutes:
+            return True
+    return False
 
 def is_within_daily_window(
     on_str: Optional[str],
@@ -147,7 +161,10 @@ def format_lambda_result(status_code: int, summary: str, msg: str, data: Optiona
             "summary": summary,
             "msg": msg,
             "data": data,
-            "system_status": system_status
+            "system_status": system_status,
+            # Which layer is actually running; the deploy stamp proves the
+            # commit, this proves the vendored library inside it.
+            "library_version": __version__,
         }
     }
     if requested_change:

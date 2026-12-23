@@ -1,6 +1,6 @@
 import re
 import logging
-from typing import List, Dict, Any, Optional
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +34,13 @@ class SensaphoneEmailParser:
             if 'alarm' in line.lower():
                 # Regex for "Low level alarm ... Chlorine Barrel Level"
                 if re.search(r"Low level alarm .+ Chlorine Barrel Level", line, re.I):
-                    # Extract the numeric level (handles negative and decimals)
-                    match = re.search(r"(-?\d+\.\d+)", line)
+                    # The value follows "alarm" directly ("Low level alarm 0.5 Gal."),
+                    # so anchor on it: a bare number search would also match an
+                    # unrelated integer earlier on the line. Both patterns accept
+                    # integers and a leading dot, because the old decimal-only
+                    # regex silently turned "1 Gal" into "no alarm".
+                    match = (re.search(r"Low level alarm\s+(-?\d*\.?\d+)", line, re.I)
+                             or re.search(r"(-?\d*\.?\d+)\s*Gal", line, re.I))
                     if match:
                         return float(match.group(1))
         return None
