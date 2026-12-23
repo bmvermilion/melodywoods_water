@@ -49,7 +49,7 @@ def chlorine_allows_pumping(devices):
     return True, ''
 
 
-def change_pump(event, creds, device_id, zone_id, power, current_pump_value, requested_pump_value,
+def change_pump(event, device_id, zone_id, power, current_pump_value, requested_pump_value,
                 device_online=True, chlorine=None):
     """Change a pump output, returning (status_code, message, api_data).
 
@@ -92,12 +92,14 @@ def change_pump(event, creds, device_id, zone_id, power, current_pump_value, req
         logger.info(f"DRY RUN: Would have set Device {device_id} Zone {zone_id} to {pump_value}")
         data = {'result': {'success': True}, 'dry_run': True}
     else:
-        data = set_sensaphone.change_device_output(creds, device_id, zone_id, pump_value)
+        # A rejected session is retried once inside with_session; anything else
+        # raises SensaphoneAPIError and pages rather than returning a shape the
+        # caller has to interpret.
+        data = sensaphone_auth.with_session(
+            set_sensaphone.change_device_output, device_id, zone_id, pump_value)
 
-    if data['result']['success']:
-        event['pump'] = requested_pump_value
-        return 200, 'Success', data
-    return data['result']['code'], 'Failure', data
+    event['pump'] = requested_pump_value
+    return 200, 'Success', data
 
 def lambda_handler(event, context):
     params = {
@@ -106,9 +108,9 @@ def lambda_handler(event, context):
         'spring': ['spring_on', 'spring_off']
     }
     
-    # Initialization
-    creds = sensaphone_auth.check_valid_session()
-    devices = get_sensaphone.system_status(creds)
+    # Initialization. with_session logs in again once if the server rejects the
+    # cached session, so a revoked session cannot leave a shutoff unissued.
+    devices = sensaphone_auth.with_session(get_sensaphone.system_status)
     current_time = water_logic.get_pacific_time()
 
     # Find target device and zone
@@ -145,10 +147,10 @@ def lambda_handler(event, context):
 
         if water_logic.is_within_window(on_timer, current_time):
             status_code, msg, pdata = change_pump(
-                event, creds, device_id, zone_id, power, current_pump_value, 'on',
+                event, device_id, zone_id, power, current_pump_value, 'on',
                 device_online=device_online, chlorine=chlorine_gate)
         elif water_logic.is_within_window(off_timer, current_time):
-            status_code, msg, pdata = change_pump(event, creds, device_id, zone_id, power, current_pump_value, 'off', device_online=device_online)
+            status_code, msg, pdata = change_pump(event, device_id, zone_id, power, current_pump_value, 'off', device_online=device_online)
         else:
             msg = f"{reason_type} - Not time to change pump output"
 
@@ -162,17 +164,17 @@ def lambda_handler(event, context):
 
                 if water_logic.is_within_daily_window(well3_on_param, well3_off_param, current_time):
                     status_code, msg, pdata = change_pump(
-                        event, creds, device_id, zone_id, power, current_pump_value, 'on',
+                        event, device_id, zone_id, power, current_pump_value, 'on',
                         device_online=device_online, chlorine=chlorine_gate)
                 else:
                     msg = f"{reason_type} Well#3 - Outside allowed hours"
             else:
                 # Default behavior for others is to turn on
                 status_code, msg, pdata = change_pump(
-                    event, creds, device_id, zone_id, power, current_pump_value, 'on',
+                    event, device_id, zone_id, power, current_pump_value, 'on',
                     device_online=device_online, chlorine=chlorine_gate)
         elif event['pump'] == 'off':
-            status_code, msg, pdata = change_pump(event, creds, device_id, zone_id, power, current_pump_value, 'off', device_online=device_online)
+            status_code, msg, pdata = change_pump(event, device_id, zone_id, power, current_pump_value, 'off', device_online=device_online)
 
     # Result Formatting
     summary = f"{event['sentinel_name']} - {event['pump_name']} Change - {event.get('pump', 'None')}"

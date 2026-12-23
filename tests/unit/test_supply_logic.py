@@ -440,5 +440,39 @@ class TestCompensatingOff(unittest.TestCase):
         self.assertIn('Power is Off', json.dumps(result, default=str))
 
 
+
+class TestSessionRecovery(unittest.TestCase):
+    """A rejected session must be recoverable on the write, not just the read.
+
+    with_session is what retries after a re-login. Calling change_device_output
+    directly would fail the shutoff and then fail again on every retry, because
+    the cache it reads is the one being rejected.
+    """
+
+    def test_both_api_calls_go_through_with_session(self):
+        used = []
+
+        def passthrough(call, *args, **kwargs):
+            used.append(call)
+            return call({'acctid': 1, 'session': 's'}, *args, **kwargs)
+
+        event = {'sentinel_name': 'Well#3', 'pump_name': '#3 Well Pump',
+                 'pump': 'off', 'reason': {'type': 'email_alarm'}}
+        with patch('app.water_logic.get_ssm_param', return_value='21:00'), \
+             patch('app.sensaphone_auth.with_session', side_effect=passthrough), \
+             patch('app.get_sensaphone.system_status',
+                   return_value=[tp_device(), well3_device('on')]), \
+             patch('app.set_sensaphone.change_device_output') as mock_set:
+            mock_set.return_value = {'result': {'success': True}}
+            supply_app.lambda_handler(event, None)
+
+        # Named rather than compared: the patched attribute is restored once the
+        # block exits, but the mock names survive in the call log.
+        self.assertEqual([call._mock_name for call in used],
+                         ['system_status', 'change_device_output'])
+
+
 if __name__ == '__main__':
     unittest.main()
+
+

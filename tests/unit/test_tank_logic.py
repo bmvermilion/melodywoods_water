@@ -365,6 +365,33 @@ class TestParseTankLevelInLayer(unittest.TestCase):
         self.assertAlmostEqual(tank_app.water_logic.parse_tank_level('24 Ft'), 24.0)
 
 
+class TestSessionRecovery(unittest.TestCase):
+    """A rejected session must be recoverable on the relay write too."""
+
+    def test_both_api_calls_go_through_with_session(self):
+        used = []
+
+        def passthrough(call, *args, **kwargs):
+            used.append(call)
+            return call({'acctid': 1, 'session': 's'}, *args, **kwargs)
+
+        with patch('app.water_logic.get_ssm_param') as mock_ssm, \
+             patch('app.sensaphone_auth.with_session', side_effect=passthrough), \
+             patch('app.get_sensaphone.system_status',
+                   return_value=_status(level='25.0 Ft', pump='On')), \
+             patch('app.set_sensaphone.change_device_output') as mock_set, \
+             patch.object(tank_app.water_logic, 'DRY_RUN', False):
+            mock_ssm.side_effect = lambda Name, default_value=None: '23.3' \
+                if Name == 'shutoff_level_88k' else '22.8'
+            mock_set.return_value = {'result': {'success': True}}
+            tank_app.lambda_handler({'pump': '', 'reason': 'Hourly'}, None)
+
+        # Named rather than compared: the patched attribute is restored once the
+        # block exits, but the mock names survive in the call log.
+        self.assertEqual([call._mock_name for call in used],
+                         ['system_status', 'change_device_output'])
+
+
 class TestDiscoveryMiss(unittest.TestCase):
     """A 404 is a normal-looking result: it has to emit a metric to page."""
 
