@@ -462,8 +462,9 @@ Resources:
     Properties:
       AlarmName: !Sub "${AWS::StackName}-pump-refused-to-run"
       AlarmDescription: >-
-        The 88k handler declined to run the 5hp pump because the tank data was
-        offline or invalid. A person needs to inspect the site.
+        The 88k handler declined to run the 5hp pump because the tank data or the
+        pump site's sentinel was offline or invalid. A person needs to inspect the
+        site.
       Namespace: MelodyWoods
       MetricName: RefusedActuation
       Statistic: Sum
@@ -473,6 +474,52 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions:
+        - !Ref AlertTopic
+
+
+  ChlorineBlockedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-pump-refused-no-chlorine"
+      AlarmDescription: >-
+        A pump was not started because the Treatment Plant chlorine barrel was
+        at or below the minimum, or its level could not be read. The pump stays
+        off until chlorine is restored: check the barrel, the chlorine sensor and
+        the chlorine_min_level parameter.
+      Namespace: MelodyWoods
+      MetricName: ChlorineBlocked
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+
+  DiscoveryMissAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-pump-target-not-found"
+      AlarmDescription: >-
+        A handler could not find a device or zone it looks up by name, so it did
+        nothing. A renamed relay or sentinel, or a pump the sentinel does not
+        have (Well#5 has no output zone): the automation is not reaching that
+        pump and nobody would notice otherwise.
+      Namespace: MelodyWoods
+      MetricName: DiscoveryMiss
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
         - !Ref AlertTopic
 
 
