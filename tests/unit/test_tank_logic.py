@@ -203,6 +203,42 @@ class TestOfflineSentinelGuards(unittest.TestCase):
         self.assertEqual(result['statusCode'], 503)
         self.assertIn('TreatmentPlant offline', result['body']['msg'])
 
+    def test_tp_offline_emits_metric(self):
+        """The pump site going offline has to page, not just log."""
+        with patch.object(tank_app, 'emit_metric') as mock_metric:
+            self._run({'pump': '', 'reason': 'Hourly'},
+                      tp_online=False, level='21.0 Ft', pump='off')
+
+        mock_metric.assert_called_once_with('RefusedActuation')
+
+    def test_unknown_power_shuts_the_pump_off(self):
+        """Anything that is not 'on' is a power failure: never skip the shutoff."""
+        result, mock_set = self._run(
+            {'pump': '', 'reason': 'Hourly'},
+            tp_power='Unknown', level='25.0 Ft', pump='On')
+
+        mock_set.assert_called_once_with(unittest.mock.ANY, 200, 10, 0)
+        self.assertEqual(result['statusCode'], 503)
+        self.assertIn('Power Out', result['body']['msg'])
+
+    def test_missing_power_value_shuts_the_pump_off(self):
+        result, mock_set = self._run(
+            {'pump': '', 'reason': 'Hourly'},
+            tp_power=None, level='25.0 Ft', pump='On')
+
+        mock_set.assert_called_once_with(unittest.mock.ANY, 200, 10, 0)
+        self.assertEqual(result['statusCode'], 503)
+
+    def test_lowercase_power_value_is_still_power(self):
+        """Normalised, so a casing change in the API cannot disable the shutoff."""
+        result, mock_set = self._run(
+            {'pump': '', 'reason': 'Hourly'},
+            tp_power='on', level='25.0 Ft', pump='On')
+
+        mock_set.assert_called_once_with(unittest.mock.ANY, 200, 10, 0)
+        self.assertEqual(result['statusCode'], 200)
+        self.assertIn('High Limit', result['body']['msg'])
+
     def test_low_ac_does_not_stop_the_pump(self):
         """The 88k runs on battery/UPS: a live level is trustworthy without AC."""
         with patch.object(tank_app.water_logic, 'get_pacific_time') as mock_time:
@@ -327,6 +363,49 @@ class TestParseTankLevelInLayer(unittest.TestCase):
     def test_normal_readings(self):
         self.assertAlmostEqual(tank_app.water_logic.parse_tank_level('23.423 Ft'), 23.423)
         self.assertAlmostEqual(tank_app.water_logic.parse_tank_level('24 Ft'), 24.0)
+
+
+class TestDiscoveryMiss(unittest.TestCase):
+    """A 404 is a normal-looking result: it has to emit a metric to page."""
+
+    def _run(self, devices):
+        with patch('app.water_logic.get_ssm_param') as mock_ssm, \
+             patch('app.sensaphone_auth.check_valid_session'), \
+             patch('app.get_sensaphone.system_status', return_value=devices), \
+             patch('app.set_sensaphone.change_device_output') as mock_set, \
+             patch.object(tank_app, 'emit_metric') as mock_metric, \
+             patch.object(tank_app.water_logic, 'DRY_RUN', False):
+            mock_ssm.side_effect = lambda Name, default_value=None: '23.3' \
+                if Name == 'shutoff_level_88k' else '22.8'
+            mock_set.return_value = {'result': {'success': True}}
+            result = tank_app.lambda_handler({'pump': '', 'reason': 'Hourly'}, None)
+        return result, mock_set, mock_metric
+
+    def test_missing_device(self):
+        result, mock_set, mock_metric = self._run(
+            [d for d in _status() if d['name'] != '88kTank'])
+
+        self.assertEqual(result['statusCode'], 404)
+        mock_set.assert_not_called()
+        mock_metric.assert_called_once_with('DiscoveryMiss')
+
+    def test_missing_pump_zone(self):
+        devices = _status()
+        devices[0]['zone'] = []
+        result, mock_set, mock_metric = self._run(devices)
+
+        self.assertEqual(result['statusCode'], 404)
+        mock_set.assert_not_called()
+        mock_metric.assert_called_once_with('DiscoveryMiss')
+
+    def test_missing_level_zone(self):
+        devices = _status()
+        devices[1]['zone'] = []
+        result, mock_set, mock_metric = self._run(devices)
+
+        self.assertEqual(result['statusCode'], 404)
+        mock_set.assert_not_called()
+        mock_metric.assert_called_once_with('DiscoveryMiss')
 
 
 if __name__ == '__main__':

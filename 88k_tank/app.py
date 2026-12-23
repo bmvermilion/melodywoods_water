@@ -42,22 +42,27 @@ def lambda_handler(event, context):
     tp_device = water_logic.find_device(devices, 'TreatmentPlant')
     tank_device = water_logic.find_device(devices, '88kTank')
 
+    # A 404 is a normal-looking result, so it pages nobody on its own: a renamed
+    # device or zone would stop the pump being controlled and look healthy.
     if not tp_device or not tank_device:
+        emit_metric('DiscoveryMiss')
         return water_logic.format_lambda_result(404, "Device Discovery Failure", "TP or Tank device not found", None, devices, event)
 
     # TP Data
     pump_zone = water_logic.find_zone(tp_device, '88k Pump')
     if not pump_zone:
+        emit_metric('DiscoveryMiss')
         return water_logic.format_lambda_result(404, "Zone Discovery Failure", "88k Pump zone not found on TreatmentPlant", None, devices, event)
     device_id = tp_device['device_id']
     zone_id = pump_zone['zone_id']
-    tp_power = tp_device['power_value']
+    tp_power = str(tp_device['power_value']).strip().lower()
 
     # Tank Data
     level_zone = water_logic.find_zone(tank_device, '88k Level')
     if not level_zone:
+        emit_metric('DiscoveryMiss')
         return water_logic.format_lambda_result(404, "Zone Discovery Failure", "88k Level zone not found on 88kTank", None, devices, event)
-    tank_power = tank_device['power_value']
+    tank_power = str(tank_device['power_value']).strip().lower()
     level_88k = water_logic.parse_tank_level(level_zone['value'])
 
     data = None
@@ -65,7 +70,7 @@ def lambda_handler(event, context):
     # Only the pump site's power gates the pump; the 88k's own AC does not. The
     # tank runs on battery/UPS, so while it is online and reporting a level the
     # measurement is live even if utility power is out. Log it and carry on.
-    if tank_power != 'On':
+    if tank_power != 'on':
         ac_zone = water_logic.find_zone(tank_device, 'A/C Pwr')
         logger.warning("88kTank reports no utility power (power=%s, A/C Pwr=%s); "
                        "level is live, continuing", tank_power,
@@ -77,6 +82,7 @@ def lambda_handler(event, context):
     if not tp_device['is_online']:
         msg = f'TreatmentPlant offline (last power {tp_power}); refusing to actuate 88k Pump'
         logger.critical(msg)
+        emit_metric('RefusedActuation')
         return water_logic.format_lambda_result(503, "88k Pump Control", msg, None, devices, event)
 
     # A level that is offline or non-positive cannot be trusted: 0 reads come
@@ -134,15 +140,17 @@ def lambda_handler(event, context):
             pump_value = 1
             msg = f'88k Night Fill {level_88k} (below {shutoff_noon_level} Ft)'
 
-    # Execution with Power Safety
+    # Execution with Power Safety. Anything that is not "on" is treated as a
+    # power failure, so an unexpected value cannot silently discard a decision:
+    # a high-limit shutoff has to happen, and a start must not be attempted.
     status_code = 200
 
-    if tp_power == "On" and pump_value is not None:
+    if tp_power == "on" and pump_value is not None:
         data = set_pump_output(creds, device_id, zone_id, pump_value, msg, pump_zone['value'])
         if not data['result']['success']:
             status_code = data['result']['code']
-    elif tp_power == "Off":
-        msg = f'Power Out - TreatmentPlant {tp_power}. Shutting off for safety.'
+    elif tp_power != "on":
+        msg = f'Power Out - TreatmentPlant {tp_power!r}. Shutting off for safety.'
         data = set_pump_output(creds, device_id, zone_id, 0, 'power out', pump_zone['value'])
         status_code = 503
 
