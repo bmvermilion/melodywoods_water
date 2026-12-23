@@ -1,7 +1,7 @@
 From: Sensaphone <alerts@sensaphone.net>
 To: Controls Melody Woods <controls@melodywoodscontrols.awsapps.com>
-Subject: Low Level Alarm
-Date: Tue, 01 Jan 2030 00:00:00 -0800
+Subject: Zone Alarm
+Date: Tue, 17 Dec 2026 09:46:20 -0800
 MIME-Version: 1.0
 Content-Type: text/plain; charset="us-ascii"
 Content-Transfer-Encoding: 7bit
@@ -13,4 +13,4 @@ Melody Treatment Plant
 Los Gatos, California 95033
 
 Sensaphone receives alarm conditions from this device.
-Low level alarm 0.5 Gal. Chlorine Barrel Level
+Low level alarm detected on Zone 10: TP Chlorine Barrel Level. Alarm occurred on 12/17/2026 09:46:16 PST. It is now 0.4 Gal. Level crossed limit of 0.5.

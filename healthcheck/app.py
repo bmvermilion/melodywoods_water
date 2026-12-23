@@ -44,14 +44,24 @@ METRIC_NAME = 'CanarySuccess'
 
 # Known-good alert bodies. If the parser stops understanding these, real alerts
 # are being dropped while every run still returns 200.
+#
+# The wording and punctuation below are verbatim from real Sensaphone alerts
+# captured 2026-12-17. Only the zone name in the chlorine sample is inferred: the
+# captured ones were all 88k Level, so "Zone 10: TP Chlorine Barrel Level" is
+# substituted into the observed sentence.
 SAMPLE_CHLORINE = (
     "From:\n"
     "TreatmentPlant\n"
     "Melody Treatment Plant\n"
     "\n"
-    "Low level alarm 0.5 Gal. Chlorine Barrel Level\n"
+    "Low level alarm detected on Zone 10: TP Chlorine Barrel Level. "
+    "Alarm occurred on 12/17/2026 09:46:16 PST. It is now 0.4 Gal. "
+    "Level crossed limit of 0.5.\n"
 )
 
+# Not yet observed: no real power alert has arrived since this was written. Kept
+# so the canary still fails if the phrasing drifts, but replace it with a verbatim
+# alert the next time one arrives.
 SAMPLE_POWER_OFF = (
     "From:\n"
     "TreatmentPlant\n"
@@ -93,7 +103,7 @@ def check_parser():
     chlorine = SensaphoneEmailParser(SAMPLE_CHLORINE)
     if chlorine.get_sentinel_name() != 'TreatmentPlant':
         problems.append(f"parser sentinel: {chlorine.get_sentinel_name()!r}")
-    if chlorine.find_chlorine_alarm() != 0.5:
+    if chlorine.find_chlorine_alarm() != 0.4:
         problems.append(f"parser chlorine level: {chlorine.find_chlorine_alarm()!r}")
 
     power = SensaphoneEmailParser(SAMPLE_POWER_OFF)

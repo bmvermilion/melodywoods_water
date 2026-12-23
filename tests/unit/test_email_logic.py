@@ -19,9 +19,10 @@ def ses_event(message_id='test'):
                                           'source': 'alerts@sensaphone.net'}}}]}
 
 
+# The wording real alerts use (captured 2026-12-17); the zone name is inferred.
 CHLORINE_ALARM = """From:
 {sentinel}
-Low level alarm 0.5 Gal. Chlorine Barrel Level
+Low level alarm detected on Zone 10: TP Chlorine Barrel Level. Alarm occurred on 12/17/2026 09:46:16 PST. It is now 0.4 Gal. Level crossed limit of 0.5.
 """
 
 POWER_OFF = """From:
@@ -63,7 +64,8 @@ class TestEmailAlerts(unittest.TestCase):
             with self.subTest(level=level):
                 mock_body.return_value = (
                     f"From:\nTreatmentPlant\n"
-                    f"Low level alarm {level} Gal. Chlorine Barrel Level\n"
+                    f"Low level alarm detected on Zone 10: TP Chlorine Barrel Level. "
+                    f"It is now {level} Gal. Level crossed limit of 0.5.\n"
                 )
                 email_app.lambda_handler(ses_event(), None)
 
