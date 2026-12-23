@@ -52,7 +52,7 @@ Resources:
     Type: AWS::Serverless::LayerVersion
     Properties:
       LayerName: pysensaphone-lib
-      Description: Shared pysensaphone library
+      Description: !Sub "Shared pysensaphone library ${BuildStamp}"
       ContentUri: layers/pysensaphone/python
       CompatibleRuntimes:
         - python3.11
@@ -66,9 +66,21 @@ Resources:
       Handler: app.lambda_handler
       Description: 'Water Supply Control'
       Policies:
-        - SSMParameterReadPolicy:
-            ParameterName: "*"
         - Statement:
+            # Only the parameters this function reads: the wildcard let any of
+            # these three roles read every parameter in the account.
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/well3_on"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/well3_off"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/well5_on"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/well5_off"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/spring_on"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/spring_off"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/chlorine_min_level"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sensaphone/session"
             - Effect: Allow
               Action:
                 - ssm:PutParameter
@@ -105,9 +117,16 @@ Resources:
       Handler: app.lambda_handler
       Description: '88k Tank Control'
       Policies:
-        - SSMParameterReadPolicy:
-            ParameterName: "*"
         - Statement:
+            # Only the parameters this function reads: the wildcard let any of
+            # these three roles read every parameter in the account.
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/shutoff_level_88k"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/shutoff_noon_level_88k"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sensaphone/session"
             - Effect: Allow
               Action:
                 - ssm:PutParameter
@@ -156,6 +175,16 @@ Resources:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub "melody-woods-water-emails-${AWS::AccountId}"
+      # Alert emails carry site addresses and readings.
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
       LifecycleConfiguration:
         Rules:
           - Id: ExpireOldEmails
@@ -214,9 +243,14 @@ Resources:
           EMAIL_FUNCTION_ARN: !GetAtt email.Arn
           EMAIL_BUCKET: !Ref EmailStorageBucket
       Policies:
-        - SSMParameterReadPolicy:
-            ParameterName: "*"
         - Statement:
+            # Only the parameters this function reads: the wildcard let any of
+            # these three roles read every parameter in the account.
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sensaphone/session"
             - Effect: Allow
               Action:
                 - ssm:PutParameter
@@ -474,6 +508,8 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
         - !Ref AlertTopic
 
 
