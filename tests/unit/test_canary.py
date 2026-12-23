@@ -12,9 +12,24 @@ if os.path.isdir(LAYER_DIR):
 import app as canary
 
 
-def device(name, level='22.0 Ft', online=True, power='On'):
+# The zones each sentinel actually has, trimmed to the ones the code reads.
+# Well#5 reports meters, level, current and temperature but no output zone.
+ZONES = {
+    'TreatmentPlant': ['88k Pump', 'TP Chlorine Barrel Level'],
+    '88kTank': ['88k Level'],
+    'Well#3': ['#3 Well Pump'],
+    'Well#5': [],
+}
+
+
+def device(name, level='22.0 Ft', online=True, power='On', zones=None):
+    names = ZONES[name] if zones is None else zones
+    zone_list = []
+    for index, zone_name in enumerate(names):
+        zone_list.append({'name': zone_name, 'zone_id': index + 1,
+                          'value': level if zone_name == '88k Level' else 'Off'})
     return {'name': name, 'device_id': 1, 'is_online': online, 'power_value': power,
-            'zone': [{'name': '88k Level', 'zone_id': 2, 'value': level}]}
+            'zone': zone_list}
 
 
 def all_devices(**overrides):
@@ -61,6 +76,22 @@ class TestDeviceChecks(unittest.TestCase):
         problems = canary.check_devices(all_devices(**{'88kTank': {'zone': [
             {'name': '88k Level', 'zone_id': 2, 'value': '0.0 Ft'}]}}))
         self.assertEqual(problems, [])
+
+    def test_missing_pump_relay_fails(self):
+        """supply returns 404 for a renamed relay and pages nobody."""
+        problems = canary.check_devices(
+            all_devices(**{'Well#3': {'zone': []}}))
+        self.assertEqual(len(problems), 1)
+        self.assertIn('#3 Well Pump', problems[0])
+
+    def test_missing_chlorine_zone_fails(self):
+        """The chlorine interlock fails closed, so a rename must be caught here."""
+        problems = canary.check_devices(
+            all_devices(**{'TreatmentPlant': {'zone': []}}))
+        self.assertEqual(len(problems), 2)
+        joined = '; '.join(problems)
+        self.assertIn('TP Chlorine Barrel Level', joined)
+        self.assertIn('88k Pump', joined)
 
 
 class TestEmailPlumbingChecks(unittest.TestCase):
