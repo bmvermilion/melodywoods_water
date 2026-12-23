@@ -155,7 +155,7 @@ def lambda_handler(event, context):
             msg = f"{reason_type} - Not time to change pump output"
 
     # 2. Email/Intermittent Alert Logic
-    elif reason_type in ['email_alarm', 'intermittent_pumping']:
+    elif reason_type == 'email_alarm':
         if event['pump'] == 'on':
             # Specific logic for Well #3: only turn on if within the broad daily window
             if event['pump_name'] == '#3 Well Pump':
