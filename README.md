@@ -140,12 +140,12 @@ make verify-ses
 
 Each run uploads an `events/email_ses_*.eml` fixture under a throwaway key,
 invokes the `email` function synchronously with an SES-shaped event, asserts the
-handler took the expected action (`off`, `off`, `on` for chlorine-low,
-power-off, power-restored), then deletes the object. The message id appears in
+handler took the expected action (`off`, `off`, `on`, `none` for chlorine-low,
+power-off, power-restored, real-level-alarm), then deletes the object. The message id appears in
 `make logs-email` as `messageId=...`.
 
 No pump is touched: the email function's `SUPPLY_INVOKE` variable is set to
-`false` (with `SUPPLY_INVOKE_MAINTENANCE=true`, so this deliberate pause does not
+`false` (with `SUPPLY_INVOKE_MAINTENANCE` set to the current epoch timestamp, so this deliberate pause does not
 raise `alert-forwarding-paused`) for the duration and restored afterwards; the marker is a timestamp believed for 15 minutes.
 **Forwarding is genuinely off
 during that window**, so a real Sensaphone alarm arriving in the few seconds of a

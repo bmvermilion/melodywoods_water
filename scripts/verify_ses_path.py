@@ -158,6 +158,8 @@ def main(argv=None):
 
     message_id = f"verify-{uuid.uuid4().hex}"
     subject = os.path.basename(fixture_path)
+    response = None
+    payload = None
     try:
         print(f"Uploading fixture to s3://{bucket}/{message_id}")
         s3.put_object(Bucket=bucket, Key=message_id, Body=raw_message)
@@ -179,8 +181,8 @@ def main(argv=None):
     finally:
         if pausing:
             resume_forwarding(lam, function_name, original_invoke)
-    if response.get("FunctionError"):
-        print("FAIL: the SES branch raised", file=sys.stderr)
+    if not response or response.get("FunctionError"):
+        print("FAIL: the SES branch raised or failed to invoke", file=sys.stderr)
         return 1
 
     handler_response = json.loads(payload)
