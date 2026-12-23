@@ -167,6 +167,11 @@ def lambda_handler(event, context):
                         event, device_id, zone_id, power, current_pump_value, 'on',
                         device_online=device_online, chlorine=chlorine_gate)
                 else:
+                    # Not an error -- a power restore outside 21:00-10:00 should not
+                    # start the well -- but it is rare and worth being able to see,
+                    # including the case where an async retry lands after the
+                    # window closed and the request is dropped with a 200.
+                    emit_metric('AlertOutsideWindow')
                     msg = f"{reason_type} Well#3 - Outside allowed hours"
             else:
                 # Default behavior for others is to turn on

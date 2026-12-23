@@ -472,6 +472,58 @@ class TestSessionRecovery(unittest.TestCase):
                          ['system_status', 'change_device_output'])
 
 
+class TestAlertOutsideWindow(unittest.TestCase):
+    """An email-triggered ON refused for being outside the window is measurable.
+
+    The refusal is correct behaviour, so it must not page -- but it is the case
+    where a retried async invocation quietly drops an alert, and nothing else
+    records it.
+    """
+
+    def _run(self, reason_type='email_alarm'):
+        event = {'sentinel_name': 'Well#3', 'pump_name': '#3 Well Pump',
+                 'pump': 'on', 'reason': {'type': reason_type}}
+        with patch('app.water_logic.get_ssm_param',
+                   side_effect=lambda n, default_value=None: '21:00' if '_on' in n else '10:00'), \
+             patch('app.sensaphone_auth.with_session',
+                   side_effect=lambda call, *a, **k: call({}, *a, **k)), \
+             patch('app.get_sensaphone.system_status',
+                   return_value=[tp_device(), well3_device('off')]), \
+             patch('app.set_sensaphone.change_device_output') as mock_set, \
+             patch('app.emit_metric') as mock_metric:
+            # 15:00 is outside 21:00 -> 10:00
+            with patch('app.water_logic.get_pacific_time',
+                       return_value=datetime(2024, 11, 15, 15, 0,
+                                             tzinfo=dateutil.tz.gettz('US/Pacific'))):
+                result = supply_app.lambda_handler(event, None)
+        return result, mock_set, mock_metric
+
+    def test_refused_alert_on_is_measured_not_paged(self):
+        result, mock_set, mock_metric = self._run()
+
+        mock_set.assert_not_called()
+        self.assertIn('Outside allowed hours', result['body']['msg'])
+        mock_metric.assert_called_once_with('AlertOutsideWindow')
+
+    def test_it_is_not_emitted_for_the_scheduled_path(self):
+        """The timer says "not time" 96 times a day; that is not a signal."""
+        event = {'sentinel_name': 'Well#3', 'pump_name': '#3 Well Pump',
+                 'pump': '', 'reason': {'type': 'well3'}}
+        with patch('app.water_logic.get_ssm_param',
+                   side_effect=lambda n, default_value=None: '21:00' if '_on' in n else '10:00'), \
+             patch('app.sensaphone_auth.with_session',
+                   side_effect=lambda call, *a, **k: call({}, *a, **k)), \
+             patch('app.get_sensaphone.system_status',
+                   return_value=[tp_device(), well3_device('off')]), \
+             patch('app.set_sensaphone.change_device_output'), \
+             patch('app.emit_metric') as mock_metric:
+            with patch('app.water_logic.get_pacific_time',
+                       return_value=datetime(2024, 11, 15, 15, 0,
+                                             tzinfo=dateutil.tz.gettz('US/Pacific'))):
+                supply_app.lambda_handler(event, None)
+
+        mock_metric.assert_not_called()
+
 if __name__ == '__main__':
     unittest.main()
 
