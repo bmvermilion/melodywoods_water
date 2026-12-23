@@ -18,6 +18,11 @@ if os.path.isdir(LAYER_DIR):
 
 import app as tank_app
 
+# Do not inherit DRY_RUN from the environment: `make deploy DRY_RUN=true` exports
+# it to every recipe, including this one, and the handler then correctly skips the
+# write that these tests assert. Tests that want dry run patch it explicitly.
+tank_app.water_logic.DRY_RUN = False
+
 class TestTankLogic(unittest.TestCase):
 
     @patch('app.water_logic.get_ssm_param')
