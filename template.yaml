@@ -535,6 +535,32 @@ Resources:
       OKActions:
         - !Ref AlertTopic
 
+  # The alarm above fires once, when the barrel first runs low. If chlorine stays
+  # low, the gate keeps refusing every start and nothing else says so -- and the
+  # 88k tank drains quietly for as long as it lasts. This one asks for the same
+  # metric eight hours running, which a single bad night does not produce but a
+  # barrel nobody has refilled does.
+  ChlorineBlockedSustainedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-pump-still-blocked-no-chlorine"
+      AlarmDescription: >-
+        A pump has been refused for chlorine for eight consecutive hours. The
+        barrel is still low and the 88k tank is draining with nothing filling it.
+        Check the chlorine supply and the dosage equipment.
+      Namespace: MelodyWoods
+      MetricName: ChlorineBlocked
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 8
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
 
   DiscoveryMissAlarm:
     Type: AWS::CloudWatch::Alarm
