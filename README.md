@@ -62,8 +62,9 @@ Scheduled control of the supply pumps.
   neither the daily timer nor a power-restore email can resume a well with an
   empty barrel. A refusal emits `ChlorineBlocked` and pages a human. Turning a
   pump **off** is never blocked by any of these gates.
-- **Alerts**: Handles `email_alarm` and `intermittent_pumping` events from the
-  email handler. Alerts currently act on Well #3 only.
+- **Alerts**: Handles `email_alarm` events from the email handler. Alerts
+  currently act on Well #3 only. A refused ON outside the daily window is
+  recorded as `AlertOutsideWindow` (metric only: refusing is usually correct).
 
 ### 3. Safety Alert Handler (`email`)
 Reacts to Sensaphone alarm emails.
@@ -75,10 +76,19 @@ Reacts to Sensaphone alarm emails.
   Well #3. Power restoration resumes it, subject to the Well #3 daily window and
   to the supply-side chlorine interlock -- this alert is the immediate stop, the
   interlock is what prevents a restart.
-- **Trigger**: The function is invoked by an SES receipt rule. The trigger is
-  not created by this template; see [External setup](#external-setup). The
-  handler logs `channel=ses` and the Sensaphone `messageId` on every invocation;
-  see [Verifying the email path](#verifying-the-email-path).
+- **Trigger**: The function is invoked by an SES receipt rule, and only by that.
+  A non-SES invocation is refused with a 400. The trigger is not created by this
+  template; see [External setup](#external-setup).
+- **Authentication**: the alert body names the device, so it is only read when
+  *both* the envelope MAIL FROM SES recorded and the parsed `From:` are
+  `alerts@sensaphone.net` (`ALERT_SENDERS` in `email/app.py`). Otherwise the
+  handler returns 403 and emits `RejectedSender`, which pages -- the likely cause
+  is Sensaphone changing address, which would otherwise silence the chlorine and
+  power shutoffs. Forging the address needs control of sensaphone.net, which is
+  SPF- and DKIM-aligned. Verify the receipt rule still enforces that at the
+  receiver; the handler cannot.
+- **Logging**: the Sensaphone `messageId` is logged on every invocation; see
+  [Verifying the email path](#verifying-the-email-path).
 
 ## Technical Architecture
 
@@ -109,8 +119,9 @@ Run these from the repo root:
   the real SES path (S3 upload + SES-shaped invoke), with `SUPPLY_INVOKE=false`
   temporarily set on the email function so no pump is touched.
 - `make verify-deploy`: Prove the deployed stack matches this checkout -- the
-  `BUILD_STAMP` git revision on every function, the newest layer version, and
-  the `DRY_RUN` / `SUPPLY_INVOKE` flags. `make deploy` records the stamp (with a
+  `BUILD_STAMP` git revision on every function, the same stamp on the layer's
+  description (the version number alone cannot tell a rebuilt layer from a reused
+  one), and the `DRY_RUN` / `SUPPLY_INVOKE` flags. `make deploy` records the stamp (with a
   `-dirty` suffix if the tree was not clean).
 - `make logs-supply`: Tail live logs for the supply function.
 - `make clean`: Remove build artifacts and `__pycache__` directories.
@@ -128,8 +139,8 @@ make verify-ses
 Each run uploads an `events/email_ses_*.eml` fixture under a throwaway key,
 invokes the `email` function synchronously with an SES-shaped event, asserts the
 handler took the expected action (`off`, `off`, `on` for chlorine-low,
-power-off, power-restored), then deletes the object. The channel and message id
-appear in `make logs-email` as `channel=ses messageId=...`.
+power-off, power-restored), then deletes the object. The message id appears in
+`make logs-email` as `messageId=...`.
 
 No pump is touched: the email function's `SUPPLY_INVOKE` variable is set to
 `false` for the duration and restored afterwards. **Forwarding is genuinely off
@@ -158,7 +169,8 @@ until it is clicked the topic delivers nothing and every alarm is silent.
 | `tank88k-not-running` | < 1 run in an hour | the hourly check and 9 PM fill stopped |
 | `pump-refused-to-run` | `RefusedActuation` metric | the 88k declined to run the pump: tank or pump-site sentinel offline, or invalid level |
 | `pump-target-not-found` | `DiscoveryMiss` metric | a handler could not find a device or zone it looks up by name, so it did nothing (a rename, or a pump the sentinel does not have) |
-| `alert-email-unreadable` | `BadEmail` metric | an alarm email arrived and was dropped |
+| `alert-email-unreadable` | `BadEmail` metric | an alarm email arrived and could not be read, so it was dropped |
+| `alert-sender-rejected` | `RejectedSender` metric | an alert arrived from a sender that is not `ALERT_SENDERS`: Sensaphone changed address, or spoofing |
 | `alert-forwarding-paused` | `ForwardingPaused` metric | forwarding left paused after maintenance or a `verify-ses` run |
 | `pump-refused-no-chlorine` | `ChlorineBlocked` metric | a pump was not started: the TP chlorine barrel was empty or unreadable |
 | `ssm-parameter-missing` | `MissingParameter` metric | a timer or threshold fell back to its hardcoded value |
@@ -202,32 +214,25 @@ reason, and does not treat a 0 level reading as a canary failure. Alarms notify
 on state transitions only, so a sustained fault (an hour of refused runs) pages
 once rather than every run.
 
-## Retiring WorkMail
+## Email history: WorkMail retired
 
-Sensaphone alerts arrive through SES only. WorkMail was retired because it
-invoked the handler a second time for every alert: harmless for non-actionable
-alerts, and reduced to a no-op by the "already set" check for real ones, but it
-doubled the reads and hid which channel was actually carrying traffic.
+Alerts arrive through SES only. WorkMail was retired because its receipt rule
+invoked the handler a second time for every alert, which doubled the reads and
+hid which channel was carrying traffic; it was disabled on 2026-12-21 and its
+invoke permission removed.
 
-The cutover is ordered, and the first step is **not** in this repo:
+The WorkMail code path is **gone** as well, not kept as a fallback. By then it
+could not run -- its receipt rule was disabled and the
+`workmailmessageflow:GetRawMessageContent` permission had been removed -- so it
+would have failed with `AccessDenied` if anything had invoked it, while
+advertising a rollback that no longer existed. Reverting would mean re-adding the
+permission, the receipt rule and the branch, which is a change to review and
+test, not a console toggle.
 
-1. Disable the SES receipt rule whose action is `WorkmailAction`. This is
-   reversible and takes effect immediately; `DirectToLambdaRule` keeps
-   delivering.
-2. Confirm `channel=workmail` stops appearing in `make logs-email` while
-   `channel=ses` continues.
-3. Deploy this template, which drops the WorkMail invoke permission and the
-   `workmailmessageflow:GetRawMessageContent` policy.
-4. Remove any hand-added `AllowWorkMail` resource policy on the function --
-   the WorkMail console integration creates one outside CloudFormation, so step 3
-   does not touch it. Check with `aws lambda get-policy`; the SES statement should
-   be the only one left.
-5. Optionally delete the WorkMail organization once nothing writes to the
-   mailbox.
-
-Doing step 3 before step 1 gives WorkMail invocations `AccessDenied` errors
-instead of a clean removal. The handler keeps its WorkMail branch so the change
-can be reverted by restoring the permission and the receipt rule.
+One thing still outstanding: the WorkMail organization. The alerts are addressed
+to a WorkMail-domain address that is separately verified in SES, so inbound mail
+does not need the organization -- but confirm `aws ses list-identities` still
+shows it after any deletion before assuming alerts will keep arriving.
 
 ## Safety: Dry Run Mode
 
