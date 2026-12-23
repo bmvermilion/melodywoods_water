@@ -523,6 +523,29 @@ Resources:
         - !Ref AlertTopic
 
 
+  RejectedSenderAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-alert-sender-rejected"
+      AlarmDescription: >-
+        An alert email arrived from a sender that is not in the handler's
+        ALERT_SENDERS list and was not acted on. Either Sensaphone changed its
+        sending address -- in which case the chlorine and power shutoffs are now
+        silent -- or someone is spoofing one. The log line names the sender.
+      Namespace: MelodyWoods
+      MetricName: RejectedSender
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+
   BadEmailAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:

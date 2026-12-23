@@ -12,6 +12,13 @@ if os.path.isdir(LAYER_DIR):
 import app as email_app
 
 
+def ses_event(message_id='test'):
+    """An SES receipt-rule invocation: the only shape the handler accepts."""
+    return {'Records': [{'eventSource': 'aws:ses',
+                         'ses': {'mail': {'messageId': message_id,
+                                          'source': 'alerts@sensaphone.net'}}}]}
+
+
 CHLORINE_ALARM = """From:
 {sentinel}
 Low level alarm 0.5 Gal. Chlorine Barrel Level
@@ -32,7 +39,7 @@ class TestEmailAlerts(unittest.TestCase):
         mock_body.return_value = CHLORINE_ALARM.format(sentinel='TreatmentPlant')
         mock_invoke.return_value = {'success': True}
 
-        email_app.lambda_handler({'messageId': 'test'}, None)
+        email_app.lambda_handler(ses_event(), None)
 
         mock_invoke.assert_called_once()
         payload = mock_invoke.call_args.args[0]
@@ -44,7 +51,7 @@ class TestEmailAlerts(unittest.TestCase):
     def test_well3_chlorine_is_ignored(self, mock_body, mock_invoke):
         mock_body.return_value = CHLORINE_ALARM.format(sentinel='Well#3')
 
-        email_app.lambda_handler({'messageId': 'test'}, None)
+        email_app.lambda_handler(ses_event(), None)
 
         mock_invoke.assert_not_called()
 
@@ -58,7 +65,7 @@ class TestEmailAlerts(unittest.TestCase):
                     f"From:\nTreatmentPlant\n"
                     f"Low level alarm {level} Gal. Chlorine Barrel Level\n"
                 )
-                email_app.lambda_handler({'messageId': 'test'}, None)
+                email_app.lambda_handler(ses_event(), None)
 
         mock_invoke.assert_not_called()
 
@@ -68,7 +75,7 @@ class TestEmailAlerts(unittest.TestCase):
         mock_body.return_value = POWER_OFF.format(sentinel='TreatmentPlant')
         mock_invoke.return_value = {'success': True}
 
-        email_app.lambda_handler({'messageId': 'test'}, None)
+        email_app.lambda_handler(ses_event(), None)
 
         mock_invoke.assert_called_once()
         payload = mock_invoke.call_args.args[0]
@@ -81,7 +88,7 @@ class TestEmailAlerts(unittest.TestCase):
         mock_body.return_value = POWER_OFF.format(sentinel='Well#3')
         mock_invoke.return_value = {'success': True}
 
-        email_app.lambda_handler({'messageId': 'test'}, None)
+        email_app.lambda_handler(ses_event(), None)
 
         mock_invoke.assert_called_once()
         payload = mock_invoke.call_args.args[0]

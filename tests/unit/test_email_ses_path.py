@@ -105,12 +105,13 @@ class TestSesInboundPath(unittest.TestCase):
             result = email_app.lambda_handler(event, None)
         return result, fake
 
-    def test_describe_event_identifies_channel(self):
-        self.assertEqual(
-            email_app.describe_event(ses_event()), ('ses', MESSAGE_ID))
-        self.assertEqual(
-            email_app.describe_event({'messageId': 'wm-1'}), ('workmail', 'wm-1'))
-        self.assertEqual(email_app.describe_event({}), ('unknown', None))
+    def test_describe_event_reads_the_ses_message_id(self):
+        self.assertEqual(email_app.describe_event(ses_event()), MESSAGE_ID)
+
+    def test_a_non_ses_event_is_not_an_alert(self):
+        """Only SES may invoke this function; anything else is refused."""
+        self.assertIsNone(email_app.describe_event({'messageId': 'wm-1'}))
+        self.assertIsNone(email_app.describe_event({}))
 
     def test_ses_reads_message_by_id_from_derived_bucket(self):
         raw = load_fixture('email_ses_power_off.eml')
@@ -171,7 +172,7 @@ class TestSesInboundPath(unittest.TestCase):
             with self.assertRaises(ClientError):
                 email_app.lambda_handler(ses_event(), None)
 
-    def test_channel_and_message_id_are_logged(self):
+    def test_message_id_is_logged(self):
         raw = load_fixture('email_ses_power_off.eml')
         fake = FakeAws(raw)
         with patch('app.boto3.client', new=fake), \
@@ -181,7 +182,60 @@ class TestSesInboundPath(unittest.TestCase):
 
         output = '\n'.join(logs.output)
         self.assertIn('Inbound email via SES', output)
-        self.assertIn(f'channel=ses messageId={MESSAGE_ID}', output)
+        self.assertIn(f'messageId={MESSAGE_ID}', output)
+
+
+class TestSenderAuthentication(unittest.TestCase):
+    """The alert body names the device, so an untrusted sender must not be read.
+
+    Anyone who can send mail to the alert address could otherwise claim to be
+    the Treatment Plant and have Well #3 shut off, or started inside the
+    overnight window.
+    """
+
+    FORGED = (
+        b"From: \"Sensaphone\" <attacker@evil.example>\r\n"
+        b"Content-Type: text/plain; charset=us-ascii\r\n\r\n"
+        b"From:\r\nTreatmentPlant\r\n\r\n"
+        b"Low level alarm 0.5 Gal. Chlorine Barrel Level\r\n"
+    )
+
+    def _deliver(self, raw, source='alerts@sensaphone.net'):
+        fake = FakeAws(raw)
+        event = ses_event()
+        event['Records'][0]['ses']['mail']['source'] = source
+        with patch('app.boto3.client', new=fake), \
+             patch.dict(os.environ, {'SUPPLY_LAMBDA_NAME': 'supply-fn'}):
+            result = email_app.lambda_handler(event, None)
+        return result, fake
+
+    def test_trusted_sender_is_acted_on(self):
+        result, fake = self._deliver(load_fixture('email_ses_chlorine_low.eml'))
+
+        self.assertEqual(result['statusCode'], 200)
+        self.assertEqual(len(fake.supply_payloads()), 1)
+
+    def test_forged_from_header_is_refused(self):
+        result, fake = self._deliver(self.FORGED)
+
+        self.assertEqual(result['statusCode'], 403)
+        self.assertEqual(fake.supply_payloads(), [])
+
+    def test_trusted_header_with_a_foreign_envelope_is_refused(self):
+        """A real From: with an envelope the sender cannot claim."""
+        result, fake = self._deliver(load_fixture('email_ses_power_off.eml'),
+                                     source='bounce@sender.example')
+
+        self.assertEqual(result['statusCode'], 403)
+        self.assertEqual(fake.supply_payloads(), [])
+
+    def test_refusal_is_measurable(self):
+        fake = FakeAws(self.FORGED)
+        with patch('app.boto3.client', new=fake), \
+             patch('app.emit_metric') as mock_metric:
+            email_app.lambda_handler(ses_event(), None)
+
+        mock_metric.assert_called_once_with('RejectedSender')
 
 
 class TestUnreadableBody(unittest.TestCase):
