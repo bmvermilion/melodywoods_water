@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 # the caller's own timeout fires, and the caller cannot tell whether its write
 # landed -- so both bounds are explicit and short.
 CONNECT_TIMEOUT = 5
-READ_TIMEOUT = 20
+READ_TIMEOUT = 30
 
 # Result code the API returns when the session is no longer accepted.
 SESSION_EXPIRED_CODE = 2

@@ -6,4 +6,4 @@ back from CloudWatch. Keep it in step with ``pyproject.toml``;
 ``tests/test_version.py`` fails if the two drift.
 """
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"

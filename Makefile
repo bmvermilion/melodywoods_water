@@ -1,6 +1,6 @@
 # Makefile for Melody Woods Water Automation
 
-.PHONY: build deploy test test-unit test-integration lint check-git check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy log-retention logs-supply logs-tank logs-email logs-canary clean
+.PHONY: build deploy test test-unit test-integration lint check-git check-layer strip-local-binaries sync-layer dry-run verify-ses verify-deploy log-retention logs-supply logs-tank logs-email logs-alert logs-canary clean
 
 # Default AWS Profile and Stack Name
 PROFILE ?= melody
@@ -42,7 +42,7 @@ BUILD_STAMP ?= $(shell git rev-parse --short HEAD 2>/dev/null)$(shell \
 # Fail fast on syntax errors before anything reaches AWS.
 lint:
 	@echo "Byte-compiling Lambda handlers and the vendored layer..."
-	$(PYTHON) -m compileall -q supply 88k_tank email healthcheck scripts layers/pysensaphone/python/pysensaphone
+	$(PYTHON) -m compileall -q supply 88k_tank email healthcheck alert scripts layers/pysensaphone/python/pysensaphone
 	@echo "Linting the SAM template..."
 	$(CFN_LINT) template.yaml
 
@@ -108,7 +108,8 @@ test-unit:
 	$(PYTHON) tests/unit/test_email_logic.py && \
 	$(PYTHON) tests/unit/test_email_ses_path.py && \
 	$(PYTHON) tests/unit/test_canary.py && \
-	$(PYTHON) tests/unit/test_auth_logic.py
+	$(PYTHON) tests/unit/test_auth_logic.py && \
+	$(PYTHON) tests/unit/test_alert_format.py
 
 # Needs docker + sam + AWS creds; self-skips when unavailable.
 test-integration:
@@ -155,6 +156,9 @@ logs-tank:
 
 logs-email:
 	$(SAM) logs -n email --stack-name $(STACK_NAME) --profile $(PROFILE) --tail
+
+logs-alert:
+	$(SAM) logs -n alert --stack-name $(STACK_NAME) --profile $(PROFILE) --tail
 
 logs-canary:
 	$(SAM) logs -n healthcheck --stack-name $(STACK_NAME) --profile $(PROFILE) --tail

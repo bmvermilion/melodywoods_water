@@ -37,7 +37,7 @@ Globals:
   Function:
     Runtime: python3.11
     MemorySize: 128
-    Timeout: 60
+    Timeout: 90
     Layers:
       - !Ref pysensaphoneLayer
     Environment:
@@ -296,10 +296,21 @@ Resources:
       TopicName: melody-woods-alerts
       DisplayName: Melody Woods Water
 
-  AlertSubscription:
+  # Raw alarm and async-failure events go to AlertTopic. The formatter Lambda
+  # turns them into a human-readable message and republishes to this topic,
+  # which is the only one with an email subscription. Keeping the raw and
+  # human-facing topics separate stops the email path from depending on how
+  # CloudWatch happens to format its JSON.
+  NotificationTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: melody-woods-notifications
+      DisplayName: Melody Woods Water
+
+  NotificationSubscription:
     Type: AWS::SNS::Subscription
     Properties:
-      TopicArn: !Ref AlertTopic
+      TopicArn: !Ref NotificationTopic
       Protocol: email
       Endpoint: !Ref AlertEmail
 
@@ -317,6 +328,95 @@ Resources:
               Service: cloudwatch.amazonaws.com
             Action: sns:Publish
             Resource: !Ref AlertTopic
+
+  # The formatter's own failure alarm publishes here directly, so a broken
+  # formatter cannot send that alarm back through the formatter in a loop.
+  NotificationTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref NotificationTopic
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowCloudWatchAlarms
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref NotificationTopic
+
+  # Formats raw alerts, adds log context, and republishes to NotificationTopic.
+  # An alarm's description is always included, so an ALARM with no matching log
+  # line still says what is broken instead of being dropped.
+  alert:
+    Type: 'AWS::Serverless::Function'
+    Properties:
+      CodeUri: alert/
+      Handler: app.lambda_handler
+      Description: 'Alert notification formatter'
+      Environment:
+        Variables:
+          NOTIFICATION_TOPIC_ARN: !Ref NotificationTopic
+          ALARM_PREFIX: !Sub "${AWS::StackName}-"
+          SUPPLY_LOG_GROUP: !Sub "/aws/lambda/${supply}"
+          TANK88K_LOG_GROUP: !Sub "/aws/lambda/${tank88k}"
+          EMAIL_LOG_GROUP: !Sub "/aws/lambda/${email}"
+          HEALTHCHECK_LOG_GROUP: !Sub "/aws/lambda/${healthcheck}"
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - logs:FilterLogEvents
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${supply}:*"
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${tank88k}:*"
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${email}:*"
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${healthcheck}:*"
+            - Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: !Ref NotificationTopic
+      Events:
+        AlertEvents:
+          Type: SNS
+          Properties:
+            Topic: !Ref AlertTopic
+
+  # If formatting fails after its retries, publish the raw event to the email
+  # topic as a last resort. Better a contextless alert than silence.
+  AlertFormatterAsyncFailures:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref alert
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      MaximumEventAgeInSeconds: 3600
+      DestinationConfig:
+        OnFailure:
+          Destination: !Ref NotificationTopic
+
+  # A formatter crash must not itself depend on the formatter to be noticed.
+  AlertFormatterErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-alert-formatter-errors"
+      AlarmDescription: >-
+        The alert formatter raised an error, so an alert may have been delivered
+        as raw JSON or not at all. Check 'make logs-alert'.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref alert
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref NotificationTopic
 
   # Unhandled exceptions in any handler: the November KeyError would have fired this.
   HandlerErrors:

@@ -16,7 +16,7 @@ import sys
 
 import boto3
 
-FUNCTIONS = ("email", "supply", "tank88k", "healthcheck")
+FUNCTIONS = ("email", "supply", "tank88k", "healthcheck", "alert")
 
 
 def parse_args(argv=None):
