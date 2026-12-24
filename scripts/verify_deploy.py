@@ -25,11 +25,12 @@ import zipfile
 
 import boto3
 
-FUNCTIONS = ("email", "supply", "tank88k", "healthcheck")
+FUNCTIONS = ("email", "supply", "tank88k", "healthcheck", "alert")
 LAYER_CONTENT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                              "layers", "pysensaphone", "python")
 LAYER_NAME = "pysensaphone-lib"
 ALERT_TOPIC_NAME = "melody-woods-alerts"
+NOTIFICATION_TOPIC_NAME = "melody-woods-notifications"
 
 
 def parse_args(argv=None):
@@ -167,34 +168,47 @@ def main(argv=None):
                             " (stale build, wrong branch, or deployed by hand)")
         if layer_version != newest_layer:
             failures.append(f"{logical}: layer version {layer_version}, newest is {newest_layer}")
-        if env.get("DRY_RUN") != args.expect_dry_run:
+        if logical != "alert" and env.get("DRY_RUN") != args.expect_dry_run:
             failures.append(f"{logical}: DRY_RUN={env.get('DRY_RUN')!r}, "
                             f"expected {args.expect_dry_run!r}")
 
     # An unconfirmed SNS email subscription silently delivers nothing, which is
-    # the same class of failure as an unconfirmed receipt rule.
+    # the same class of failure as an unconfirmed receipt rule. The raw topic
+    # must reach the formatter; only the notification topic sends email.
     sns = session.client("sns")
     topics = {t["TopicArn"].rsplit(":", 1)[-1]: t["TopicArn"]
               for t in sns.list_topics()["Topics"]}
-    topic_arn = topics.get(ALERT_TOPIC_NAME)
-    if not topic_arn:
-        failures.append(f"alert topic {ALERT_TOPIC_NAME!r} does not exist")
-    else:
+
+    def check_topic(name, require_email=False, require_lambda=False):
+        topic_arn = topics.get(name)
+        if not topic_arn:
+            failures.append(f"SNS topic {name!r} does not exist")
+            return
         subs = sns.list_subscriptions_by_topic(TopicArn=topic_arn)["Subscriptions"]
         confirmed = [s for s in subs if s["SubscriptionArn"] != "PendingConfirmation"]
-        print(f"\nalert topic: {len(subs)} subscription(s), {len(confirmed)} confirmed")
+        print(f"\n{name}: {len(subs)} subscription(s), {len(confirmed)} confirmed")
         if not subs:
-            failures.append(f"alert topic {ALERT_TOPIC_NAME!r} has no subscriptions")
-        elif not confirmed:
-            failures.append("alert email subscription is pending confirmation; "
+            failures.append(f"SNS topic {name!r} has no subscriptions")
+            return
+        if not confirmed:
+            failures.append(f"SNS topic {name!r} has no confirmed subscription; "
                             "nothing will be delivered until the link is clicked")
+            return
+        if require_email and not any(s.get("Protocol") == "email" for s in confirmed):
+            failures.append(f"SNS topic {name!r} has no confirmed email subscription")
+        if require_lambda and not any(s.get("Protocol") == "lambda" for s in confirmed):
+            failures.append(f"SNS topic {name!r} has no confirmed Lambda subscription")
 
-    # An async invoke of supply with no failure destination is discarded after
-    # two retries, so the alarm that should have fired never exists.
-    invoke_config = lam.get_function_event_invoke_config(FunctionName=names["supply"])
-    on_failure = invoke_config.get("DestinationConfig", {}).get("OnFailure", {})
-    if not on_failure.get("Destination"):
-        failures.append("supply has no async on-failure destination")
+    check_topic(ALERT_TOPIC_NAME, require_lambda=True)
+    check_topic(NOTIFICATION_TOPIC_NAME, require_email=True)
+
+    # An async invoke with no failure destination is discarded after two
+    # retries, so the message that should have reached the alert path is gone.
+    for logical in ("supply", "alert"):
+        invoke_config = lam.get_function_event_invoke_config(FunctionName=names[logical])
+        on_failure = invoke_config.get("DestinationConfig", {}).get("OnFailure", {})
+        if not on_failure.get("Destination"):
+            failures.append(f"{logical} has no async on-failure destination")
 
     if args.expect_log_retention:
         log_groups = session.client("logs")

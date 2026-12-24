@@ -158,12 +158,20 @@ and reports the forward as a non-success (`forwarded: false`) while paused.
 ## Monitoring and alerts
 
 Everything here lives in `template.yaml` so it cannot drift the way the SES
-receipt rules did. Alarms publish to the SNS topic `melody-woods-alerts`, which
-has one email subscription.
+receipt rules did. CloudWatch alarms and async failures publish to the raw SNS
+topic `melody-woods-alerts`. The `alert` formatter Lambda adds the alarm
+description, recent matching log lines, or the async error and stack trace, then
+republishes to `melody-woods-notifications`, which carries the email
+subscription. The raw topic has no email subscription, so a formatter bug cannot
+silently change what the email looks like.
 
 **Confirm the subscription.** SNS emails a confirmation link on the first deploy;
-until it is clicked the topic delivers nothing and every alarm is silent.
-`make verify-deploy` fails while a subscription is unconfirmed.
+until it is clicked the notification topic delivers nothing and every alarm is
+silent. `make verify-deploy` fails while the notification subscription is
+unconfirmed. The formatter's own OnFailure destination republishes the raw event
+to the notification topic if formatting fails after its retries, and the
+`alert-formatter-errors` alarm publishes straight to that topic so a broken
+formatter is not required to report its own breakage.
 
 | alarm | fires when | what it means |
 |---|---|---|
@@ -181,6 +189,7 @@ until it is clicked the topic delivers nothing and every alarm is silent.
 | `ssm-parameter-missing` | `MissingParameter` metric | a timer or threshold fell back to its hardcoded value |
 | `sensaphone-auth-failing` | `AuthFailure` metric, 5 min | login is broken: every API call will fail on the next run |
 | `canary-failing` | hourly canary published 0, or nothing | the automation can no longer read Sensaphone or no longer parses its alerts |
+| `alert-formatter-errors` | the formatter Lambda raises in 5 min | an alert may have been delivered as raw JSON or not at all; check `make logs-alert` |
 
 The code-side signals (`RefusedActuation`, `BadEmail`, `ForwardingPaused`,
 `MissingParameter`, `AuthFailure`) are emitted by the code itself using the
@@ -217,7 +226,11 @@ offline sentinels and level alarms are handled by the logic and already arrive
 as Sensaphone email. The canary ignores device online/power state for the same
 reason, and does not treat a 0 level reading as a canary failure. Alarms notify
 on state transitions only, so a sustained fault (an hour of refused runs) pages
-once rather than every run.
+once rather than every run. The formatter sends **OK** only when the alarm's
+previous state was `ALARM` and the state reason contains a real datapoint: an
+alarm that clears because no invocations or metrics arrived (for example,
+nothing ran) produces no email. A recovery email says the next run succeeded and
+includes the matching success log line.
 
 ## Email history: WorkMail retired
 
